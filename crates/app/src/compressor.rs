@@ -77,7 +77,7 @@ impl CompressorState {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     self.source = Some(path);
                     if !self.output_custom {
-                        self.output = self.source.as_ref().map(default_output_directory);
+                        self.output = self.source.as_ref().map(|source| default_output_directory(source.as_path()));
                     }
                     self.scan();
                 }
