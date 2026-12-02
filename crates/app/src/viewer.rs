@@ -244,7 +244,7 @@ impl PictureMobverApp {
                                 self.viewer.index + 1,
                                 self.viewer.items.len()
                             ))
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
                 });
@@ -275,7 +275,7 @@ impl PictureMobverApp {
                             ui.add(egui::Image::new(&texture).fit_to_exact_size(display_size));
                         });
                 } else if let Some(error) = &self.viewer.error {
-                    ui.colored_label(Color32::from_rgb(240, 160, 160), error);
+                    ui.colored_label(Color32::from_rgb(170, 40, 40), error);
                 } else {
                     ui.centered_and_justified(|ui| {
                         ui.spinner();
@@ -290,7 +290,7 @@ impl PictureMobverApp {
                             self.viewer.frames.len()
                         ))
                         .size(10.0)
-                        .color(Color32::from_rgb(146, 153, 166)),
+                        .color(Color32::from_rgb(82, 82, 82)),
                     );
                     ctx.request_repaint_after(Duration::from_millis(30));
                 }

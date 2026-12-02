@@ -436,7 +436,7 @@ impl PictureMobverApp {
                             "Choose folders and start a scan manually. Animated GIF/WebP files are checked by SHA-256 only.",
                         )
                         .size(11.0)
-                        .color(Color32::from_rgb(170, 176, 188)),
+                        .color(Color32::from_rgb(65, 65, 65)),
                     );
                     ui.add_space(6.0);
 
@@ -446,14 +446,14 @@ impl PictureMobverApp {
                     let mut clear_temporary = false;
                     ui.columns(2, |columns| {
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(32, 35, 41))
+                            .fill(Color32::from_rgb(255, 255, 255))
                             .corner_radius(6.0)
                             .inner_margin(10.0)
                             .show(&mut columns[0], |ui| {
                                 ui.label(
                                     RichText::new("PERMANENT FOLDERS")
                                         .strong()
-                                        .color(Color32::from_rgb(146, 153, 166)),
+                                        .color(Color32::from_rgb(82, 82, 82)),
                                 );
                                 egui::ScrollArea::vertical()
                                     .max_height(150.0)
@@ -463,7 +463,7 @@ impl PictureMobverApp {
                                             ui.label(
                                                 RichText::new("No folders")
                                                     .size(10.0)
-                                                    .color(Color32::from_rgb(114, 123, 138)),
+                                                    .color(Color32::from_rgb(95, 95, 95)),
                                             );
                                         }
                                         let roots = self.duplicates.persistent_roots.clone();
@@ -491,14 +491,14 @@ impl PictureMobverApp {
                                 });
                             });
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(32, 35, 41))
+                            .fill(Color32::from_rgb(255, 255, 255))
                             .corner_radius(6.0)
                             .inner_margin(10.0)
                             .show(&mut columns[1], |ui| {
                                 ui.label(
                                     RichText::new("ONE-TIME FOLDERS")
                                         .strong()
-                                        .color(Color32::from_rgb(146, 153, 166)),
+                                        .color(Color32::from_rgb(82, 82, 82)),
                                 );
                                 egui::ScrollArea::vertical()
                                     .max_height(150.0)
@@ -508,7 +508,7 @@ impl PictureMobverApp {
                                             ui.label(
                                                 RichText::new("No folders")
                                                     .size(10.0)
-                                                    .color(Color32::from_rgb(114, 123, 138)),
+                                                    .color(Color32::from_rgb(95, 95, 95)),
                                             );
                                         }
                                         let roots = self.duplicates.temporary_roots.clone();
@@ -621,7 +621,7 @@ impl PictureMobverApp {
                                 self.duplicates.p_threshold, self.duplicates.d_threshold
                             ))
                             .size(10.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
 
@@ -640,14 +640,14 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new(&self.duplicates.status)
                             .size(11.0)
-                            .color(Color32::from_rgb(170, 176, 188)),
+                            .color(Color32::from_rgb(65, 65, 65)),
                     );
 
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new("RESULTS · EXACT DUPLICATES FIRST, VISUAL MATCHES SECOND")
                             .strong()
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                     );
 
                     let mut review_request: Option<(DuplicateGroupKind, usize)> = None;
@@ -697,7 +697,7 @@ impl PictureMobverApp {
                                             file.format
                                         ))
                                         .size(10.0)
-                                        .color(Color32::from_rgb(170, 176, 188)),
+                                        .color(Color32::from_rgb(65, 65, 65)),
                                     );
                                 }
                                 ui.add_space(3.0);
@@ -722,7 +722,7 @@ impl PictureMobverApp {
                                             error.message
                                         ))
                                         .size(10.0)
-                                        .color(Color32::from_rgb(240, 160, 160)),
+                                        .color(Color32::from_rgb(170, 40, 40)),
                                     );
                                 }
                             }
@@ -730,7 +730,7 @@ impl PictureMobverApp {
                     } else {
                         ui.label(
                             RichText::new("No completed scan yet.")
-                                .color(Color32::from_rgb(146, 153, 166)),
+                                .color(Color32::from_rgb(82, 82, 82)),
                         );
                     }
                     if let Some((kind, index)) = review_request {
@@ -758,14 +758,14 @@ impl PictureMobverApp {
                 ui.label(
                     RichText::new(&self.duplicates.review_title)
                         .strong()
-                        .color(Color32::from_rgb(232, 234, 240)),
+                        .color(Color32::from_rgb(20, 20, 20)),
                 );
                 ui.label(
                     RichText::new(
                         "Mark only the copies you want to remove; one file must remain in the group. Removal sends files to the Recycle Bin.",
                     )
                     .size(10.0)
-                    .color(Color32::from_rgb(170, 176, 188)),
+                    .color(Color32::from_rgb(65, 65, 65)),
                 );
                 ui.add_space(4.0);
 
@@ -798,7 +798,7 @@ impl PictureMobverApp {
                         });
 
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(13, 15, 18))
+                        .fill(Color32::from_rgb(242, 242, 242))
                         .corner_radius(6.0)
                         .inner_margin(6.0)
                         .show(&mut columns[1], |ui| {
@@ -818,12 +818,12 @@ impl PictureMobverApp {
                                 } else if let Some(error) = &self.duplicates.review_error {
                                     ui.label(
                                         RichText::new(error)
-                                            .color(Color32::from_rgb(240, 160, 160)),
+                                            .color(Color32::from_rgb(170, 40, 40)),
                                     );
                                 } else {
                                     ui.label(
                                         RichText::new("Select a file to preview it")
-                                            .color(Color32::from_rgb(146, 153, 166)),
+                                            .color(Color32::from_rgb(82, 82, 82)),
                                     );
                                 }
                             });
@@ -852,7 +852,7 @@ impl PictureMobverApp {
                     }
                 });
                 if let Some(error) = &self.duplicates.review_error {
-                    ui.label(RichText::new(error).color(Color32::from_rgb(240, 160, 160)));
+                    ui.label(RichText::new(error).color(Color32::from_rgb(170, 40, 40)));
                 }
             });
         self.duplicates.review_open = open;

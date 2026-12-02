@@ -348,7 +348,7 @@ impl PictureMobverApp {
         egui::TopBottomPanel::top("local_toolbar")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(32, 35, 41))
+                    .fill(Color32::from_rgb(255, 255, 255))
                     .inner_margin(10.0),
             )
             .show_inside(ui, |ui| {
@@ -368,7 +368,7 @@ impl PictureMobverApp {
                                     .unwrap_or_else(|| "Select source folder".into()),
                             )
                             .size(11.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -402,7 +402,7 @@ impl PictureMobverApp {
         egui::TopBottomPanel::bottom("local_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(32, 35, 41))
+                    .fill(Color32::from_rgb(255, 255, 255))
                     .inner_margin(8.0),
             )
             .show_inside(ui, |ui| {
@@ -410,7 +410,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new(&self.local.file_info)
                             .size(11.0)
-                            .color(Color32::from_rgb(170, 176, 188)),
+                            .color(Color32::from_rgb(65, 65, 65)),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
@@ -420,7 +420,7 @@ impl PictureMobverApp {
                                 self.local.filtered.len()
                             ))
                             .size(11.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
                 });
@@ -431,14 +431,14 @@ impl PictureMobverApp {
             .default_width(270.0)
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(28, 31, 37))
+                    .fill(Color32::from_rgb(248, 248, 248))
                     .inner_margin(10.0),
             )
             .show_inside(ui, |ui| {
                 ui.label(
                     RichText::new("IMAGE LIBRARY")
                         .strong()
-                        .color(Color32::from_rgb(146, 153, 166)),
+                        .color(Color32::from_rgb(82, 82, 82)),
                 );
                 let mut changed = false;
                 if ui
@@ -459,13 +459,13 @@ impl PictureMobverApp {
                 ui.label(
                     RichText::new("Search: name · extension · regex")
                         .size(10.0)
-                        .color(Color32::from_rgb(114, 123, 138)),
+                        .color(Color32::from_rgb(95, 95, 95)),
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{} images", self.local.filtered.len()))
-                            .color(Color32::from_rgb(170, 176, 188)),
+                            .color(Color32::from_rgb(65, 65, 65)),
                     );
                     if self.local.scanning {
                         ui.spinner();
@@ -499,7 +499,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new("List size")
                             .size(10.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                     );
                     if ui
                         .add(egui::Slider::new(&mut self.local.list_font_size, 10.0..=22.0))
@@ -515,14 +515,14 @@ impl PictureMobverApp {
             .default_width(310.0)
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(28, 31, 37))
+                    .fill(Color32::from_rgb(248, 248, 248))
                     .inner_margin(12.0),
             )
             .show_inside(ui, |ui| {
                 ui.label(
                     RichText::new("SORT TO")
                         .strong()
-                        .color(Color32::from_rgb(146, 153, 166)),
+                        .color(Color32::from_rgb(82, 82, 82)),
                 );
                 if ui.button("+ Add destination").clicked() {
                     if let Some(path) = util::pick_folder("Choose destination folder") {
@@ -582,7 +582,7 @@ impl PictureMobverApp {
                 ui.label(
                     RichText::new("FILE OPERATION")
                         .size(10.0)
-                        .color(Color32::from_rgb(146, 153, 166)),
+                        .color(Color32::from_rgb(82, 82, 82)),
                 );
                 egui::ComboBox::from_id_salt("local_mode")
                     .selected_text(if self.local.mode_copy {
@@ -598,7 +598,7 @@ impl PictureMobverApp {
                 ui.label(
                     RichText::new("Keyboard: ←/→ navigate · C copy · M move · Enter sort · Ctrl+Z undo")
                         .size(9.0)
-                        .color(Color32::from_rgb(114, 123, 138)),
+                        .color(Color32::from_rgb(95, 95, 95)),
                 );
             });
 
@@ -608,7 +608,7 @@ impl PictureMobverApp {
                 let available = ui.available_size();
                 let preview_size = egui::vec2(available.x, (available.y - 52.0).max(80.0));
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(13, 15, 18))
+                    .fill(Color32::from_rgb(242, 242, 242))
                     .corner_radius(8.0)
                     .inner_margin(10.0)
                     .show(ui, |ui| {
@@ -626,12 +626,12 @@ impl PictureMobverApp {
                             } else if let Some(error) = &self.local.preview_error {
                                 ui.label(
                                     RichText::new(error)
-                                        .color(Color32::from_rgb(240, 160, 160)),
+                                        .color(Color32::from_rgb(170, 40, 40)),
                                 );
                             } else {
                                 ui.label(
                                     RichText::new("Select an image to preview")
-                                        .color(Color32::from_rgb(146, 153, 166)),
+                                        .color(Color32::from_rgb(82, 82, 82)),
                                 );
                             }
                         });

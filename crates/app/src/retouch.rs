@@ -335,7 +335,7 @@ impl PictureMobverApp {
                                     .unwrap_or_else(|| "No image".into()),
                             )
                             .size(11.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
                 });
@@ -353,7 +353,7 @@ impl PictureMobverApp {
 
                 ui.horizontal(|ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(13, 15, 18))
+                        .fill(Color32::from_rgb(242, 242, 242))
                         .corner_radius(6.0)
                         .inner_margin(6.0)
                         .show(ui, |ui| {
@@ -370,12 +370,12 @@ impl PictureMobverApp {
                                     } else if let Some(error) = &self.retouch.load_error {
                                         ui.label(
                                             RichText::new(error)
-                                                .color(Color32::from_rgb(240, 160, 160)),
+                                                .color(Color32::from_rgb(170, 40, 40)),
                                         );
                                     } else {
                                         ui.label(
                                             RichText::new("No image loaded")
-                                                .color(Color32::from_rgb(146, 153, 166)),
+                                                .color(Color32::from_rgb(82, 82, 82)),
                                         );
                                     }
                                 });
@@ -450,7 +450,7 @@ impl PictureMobverApp {
                         });
 
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(28, 31, 37))
+                        .fill(Color32::from_rgb(248, 248, 248))
                         .corner_radius(6.0)
                         .inner_margin(12.0)
                         .show(ui, |ui| {
@@ -461,19 +461,19 @@ impl PictureMobverApp {
                                     ui.label(
                                         RichText::new("MASK TOOLS")
                                             .strong()
-                                            .color(Color32::from_rgb(146, 153, 166)),
+                                            .color(Color32::from_rgb(82, 82, 82)),
                                     );
                                     ui.label(
                                         RichText::new(
                                             "Paint over the text or watermark you want to remove.",
                                         )
                                         .size(11.0)
-                                        .color(Color32::from_rgb(170, 176, 188)),
+                                        .color(Color32::from_rgb(65, 65, 65)),
                                     );
                                     ui.label(
                                         RichText::new("Brush size")
                                             .size(11.0)
-                                            .color(Color32::from_rgb(146, 153, 166)),
+                                            .color(Color32::from_rgb(82, 82, 82)),
                                     );
                                     ui.add(
                                         egui::Slider::new(
@@ -488,7 +488,7 @@ impl PictureMobverApp {
                                             self.retouch.brush_size
                                         ))
                                         .size(11.0)
-                                        .color(Color32::from_rgb(170, 176, 188)),
+                                        .color(Color32::from_rgb(65, 65, 65)),
                                     );
                                     if ui.button("Undo last stroke").clicked() {
                                         self.retouch.undo_stroke();
@@ -499,7 +499,7 @@ impl PictureMobverApp {
 
                                     ui.add_space(6.0);
                                     egui::Frame::new()
-                                        .fill(Color32::from_rgb(21, 23, 27))
+                                        .fill(Color32::from_rgb(255, 255, 255))
                                         .corner_radius(5.0)
                                         .inner_margin(10.0)
                                         .show(ui, |ui| {
@@ -507,12 +507,12 @@ impl PictureMobverApp {
                                                 RichText::new("INPAINTING")
                                                     .strong()
                                                     .size(10.0)
-                                                    .color(Color32::from_rgb(146, 153, 166)),
+                                                    .color(Color32::from_rgb(82, 82, 82)),
                                             );
                                             ui.label(
                                                 RichText::new("Method")
                                                     .size(11.0)
-                                                    .color(Color32::from_rgb(146, 153, 166)),
+                                                    .color(Color32::from_rgb(82, 82, 82)),
                                             );
                                             egui::ComboBox::from_id_salt("retouch_method")
                                                 .selected_text(self.retouch.method.label())
@@ -537,7 +537,7 @@ impl PictureMobverApp {
                                             ui.label(
                                                 RichText::new("Inpainting radius")
                                                     .size(11.0)
-                                                    .color(Color32::from_rgb(146, 153, 166)),
+                                                    .color(Color32::from_rgb(82, 82, 82)),
                                             );
                                             if ui
                                                 .add(
@@ -557,7 +557,7 @@ impl PictureMobverApp {
                                                     self.retouch.inpaint_radius
                                                 ))
                                                 .size(11.0)
-                                                .color(Color32::from_rgb(170, 176, 188)),
+                                                .color(Color32::from_rgb(65, 65, 65)),
                                             );
                                             if ui
                                                 .add_enabled(
@@ -600,7 +600,7 @@ impl PictureMobverApp {
                                             ui.label(
                                                 RichText::new(&self.retouch.status)
                                                     .size(10.0)
-                                                    .color(Color32::from_rgb(170, 176, 188)),
+                                                    .color(Color32::from_rgb(65, 65, 65)),
                                             );
                                             if let Some(output) = &self.retouch.last_output {
                                                 if ui.button("Open result folder").clicked() {
@@ -619,7 +619,7 @@ impl PictureMobverApp {
                                             )
                                         })
                                         .size(11.0)
-                                        .color(Color32::from_rgb(170, 176, 188)),
+                                        .color(Color32::from_rgb(65, 65, 65)),
                                     );
                                 });
                         });
@@ -639,7 +639,7 @@ impl PictureMobverApp {
                         "Left mouse button: paint mask · Undo removes the last stroke · Original image is never overwritten",
                     )
                     .size(10.0)
-                    .color(Color32::from_rgb(146, 153, 166)),
+                    .color(Color32::from_rgb(82, 82, 82)),
                 );
             });
         self.retouch.open = open;

@@ -1150,7 +1150,7 @@ impl PictureMobverApp {
         egui::TopBottomPanel::top("gallery_toolbar")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(32, 35, 41))
+                    .fill(Color32::from_rgb(255, 255, 255))
                     .inner_margin(10.0),
             )
             .show_inside(ui, |ui| {
@@ -1170,7 +1170,7 @@ impl PictureMobverApp {
                                     .unwrap_or_else(|| "No download destination".into()),
                             )
                             .size(11.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1198,7 +1198,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new("SOURCES")
                             .size(10.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                     );
                     let providers: Vec<(String, String)> = self
                         .gallery
@@ -1267,7 +1267,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new("INCLUDE TAGS")
                             .size(10.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                     );
                     let response = ui.add(
                         egui::TextEdit::singleline(&mut self.gallery.include_input)
@@ -1291,7 +1291,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new("EXCLUDE TAGS")
                             .size(10.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                     );
                     let response = ui.add(
                         egui::TextEdit::singleline(&mut self.gallery.exclude_input)
@@ -1332,7 +1332,7 @@ impl PictureMobverApp {
                         if ui
                             .small_button(
                                 RichText::new(format!("-{tag} ×"))
-                                    .color(Color32::from_rgb(240, 160, 160)),
+                                    .color(Color32::from_rgb(170, 40, 40)),
                             )
                             .on_hover_text("Remove excluded tag")
                             .clicked()
@@ -1369,7 +1369,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new(&self.gallery.search_status)
                             .size(11.0)
-                            .color(Color32::from_rgb(170, 176, 188)),
+                            .color(Color32::from_rgb(65, 65, 65)),
                     );
                     ui.separator();
                     let stats: Vec<(String, SourceStat)> = self
@@ -1399,9 +1399,9 @@ impl PictureMobverApp {
                             RichText::new(text)
                                 .size(10.0)
                                 .color(if stat.error.is_some() {
-                                    Color32::from_rgb(240, 160, 160)
+                                    Color32::from_rgb(170, 40, 40)
                                 } else {
-                                    Color32::from_rgb(146, 153, 166)
+                                    Color32::from_rgb(82, 82, 82)
                                 }),
                         );
                     }
@@ -1437,7 +1437,7 @@ impl PictureMobverApp {
                             count_summary
                         ))
                         .size(10.0)
-                        .color(Color32::from_rgb(146, 153, 166)),
+                        .color(Color32::from_rgb(82, 82, 82)),
                     );
                     let total_posts = self.gallery.posts.len();
                     if total_posts > 0 {
@@ -1449,7 +1449,7 @@ impl PictureMobverApp {
                                 total_posts
                             ))
                             .size(10.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     }
                 });
@@ -1460,7 +1460,7 @@ impl PictureMobverApp {
             .default_height(150.0)
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(28, 31, 37))
+                    .fill(Color32::from_rgb(248, 248, 248))
                     .inner_margin(10.0),
             )
             .show_inside(ui, |ui| {
@@ -1468,7 +1468,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new("DOWNLOAD QUEUE")
                             .strong()
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                     );
                     let pending = self
                         .gallery
@@ -1570,7 +1570,7 @@ impl PictureMobverApp {
                     ui.label(
                         RichText::new(&self.gallery.queue_status)
                             .size(10.0)
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                     );
                 });
 
@@ -1637,7 +1637,7 @@ impl PictureMobverApp {
                         ui.label(
                             RichText::new(&self.gallery.download_all.status)
                                 .size(10.0)
-                                .color(Color32::from_rgb(170, 176, 188)),
+                                .color(Color32::from_rgb(65, 65, 65)),
                         );
                     });
                     ui.add(
@@ -1667,7 +1667,7 @@ impl PictureMobverApp {
                             ui.label(
                                 RichText::new(&lane.title)
                                     .size(9.0)
-                                    .color(Color32::from_rgb(146, 153, 166)),
+                                    .color(Color32::from_rgb(82, 82, 82)),
                             );
                         });
                     }
@@ -1679,7 +1679,7 @@ impl PictureMobverApp {
                                     ui.label(
                                         RichText::new(failure)
                                             .size(9.0)
-                                            .color(Color32::from_rgb(240, 160, 160)),
+                                            .color(Color32::from_rgb(170, 40, 40)),
                                     );
                                 }
                             });
@@ -1692,7 +1692,7 @@ impl PictureMobverApp {
             .default_width(380.0)
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(28, 31, 37))
+                    .fill(Color32::from_rgb(248, 248, 248))
                     .inner_margin(12.0),
             )
             .show_inside(ui, |ui| {
@@ -1707,7 +1707,7 @@ impl PictureMobverApp {
                         else {
                             ui.label(
                                 RichText::new("Select a result to preview it")
-                                    .color(Color32::from_rgb(146, 153, 166)),
+                                    .color(Color32::from_rgb(82, 82, 82)),
                             );
                             return;
                         };
@@ -1734,19 +1734,19 @@ impl PictureMobverApp {
                         ui.label(
                             RichText::new(details)
                                 .size(10.0)
-                                .color(Color32::from_rgb(170, 176, 188)),
+                                .color(Color32::from_rgb(65, 65, 65)),
                         );
                         if let Some(rating) = &post.rating {
                             ui.label(
                                 RichText::new(format!("Rating: {rating}"))
                                     .size(10.0)
-                                    .color(Color32::from_rgb(146, 153, 166)),
+                                    .color(Color32::from_rgb(82, 82, 82)),
                             );
                         }
                         ui.add_space(6.0);
 
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(13, 15, 18))
+                            .fill(Color32::from_rgb(242, 242, 242))
                             .corner_radius(6.0)
                             .inner_margin(6.0)
                             .show(ui, |ui| {
@@ -1805,7 +1805,7 @@ impl PictureMobverApp {
                         ui.label(
                             RichText::new("TAGS")
                                 .size(10.0)
-                                .color(Color32::from_rgb(146, 153, 166)),
+                                .color(Color32::from_rgb(82, 82, 82)),
                         );
                         let mut clicked_include = None;
                         let mut clicked_exclude = None;
@@ -1870,7 +1870,7 @@ impl PictureMobverApp {
                         ui.label(
                             RichText::new(&self.gallery.status)
                                 .size(10.0)
-                                .color(Color32::from_rgb(146, 153, 166)),
+                                .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
             });
@@ -1886,7 +1886,7 @@ impl PictureMobverApp {
                             } else {
                                 "No results yet. Choose sources and press Search."
                             })
-                            .color(Color32::from_rgb(146, 153, 166)),
+                            .color(Color32::from_rgb(82, 82, 82)),
                         );
                     });
                     return;
@@ -1976,14 +1976,14 @@ impl PictureMobverApp {
                                                         post.source_id, post.id
                                                     ))
                                                     .size(9.0)
-                                                    .color(Color32::from_rgb(63, 185, 80))
+                                                    .color(Color32::from_rgb(30, 125, 55))
                                                 } else {
                                                     RichText::new(format!(
                                                         "{} #{}",
                                                         post.source_id, post.id
                                                     ))
                                                     .size(9.0)
-                                                    .color(Color32::from_rgb(170, 176, 188))
+                                                    .color(Color32::from_rgb(65, 65, 65))
                                                 };
                                                 ui.label(caption);
                                                 image_response

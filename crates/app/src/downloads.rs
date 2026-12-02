@@ -250,7 +250,7 @@ impl PictureMobverApp {
         ui.heading("DOWNLOAD MANAGER");
         ui.label(
             RichText::new("Persistent queue · per-file progress · live throughput")
-                .color(Color32::from_rgb(146, 153, 166))
+                .color(Color32::from_rgb(82, 82, 82))
                 .size(11.0),
         );
         ui.add_space(10.0);
@@ -336,7 +336,7 @@ impl PictureMobverApp {
         ui.add_space(8.0);
 
         egui::Frame::new()
-            .fill(Color32::from_rgb(32, 35, 41))
+            .fill(Color32::from_rgb(255, 255, 255))
             .corner_radius(6.0)
             .inner_margin(12.0)
             .show(ui, |ui| {
@@ -345,7 +345,7 @@ impl PictureMobverApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(&self.downloads.current_speed)
-                                .color(Color32::from_rgb(170, 176, 188)),
+                                .color(Color32::from_rgb(65, 65, 65)),
                         );
                     });
                 });
@@ -360,7 +360,7 @@ impl PictureMobverApp {
                 ui.label(
                     RichText::new(&self.downloads.status)
                         .size(10.0)
-                        .color(Color32::from_rgb(146, 153, 166)),
+                        .color(Color32::from_rgb(82, 82, 82)),
                 );
             });
         ui.add_space(8.0);
@@ -373,11 +373,11 @@ impl PictureMobverApp {
                     let key = (item.source_id.clone(), item.post_id);
                     let selected = self.downloads.selected.contains(&key);
                     let color = match item.status {
-                        GalleryDownloadStatus::Completed => Color32::from_rgb(63, 185, 80),
-                        GalleryDownloadStatus::Failed => Color32::from_rgb(229, 72, 77),
-                        GalleryDownloadStatus::Unavailable => Color32::from_rgb(245, 166, 35),
-                        GalleryDownloadStatus::Downloading => Color32::from_rgb(76, 154, 255),
-                        GalleryDownloadStatus::Pending => Color32::from_rgb(232, 234, 240),
+                        GalleryDownloadStatus::Completed => Color32::from_rgb(30, 125, 55),
+                        GalleryDownloadStatus::Failed => Color32::from_rgb(180, 30, 40),
+                        GalleryDownloadStatus::Unavailable => Color32::from_rgb(145, 90, 0),
+                        GalleryDownloadStatus::Downloading => Color32::from_rgb(30, 90, 180),
+                        GalleryDownloadStatus::Pending => Color32::from_rgb(20, 20, 20),
                     };
                     let response = ui.add(
                         egui::Button::new(
@@ -406,7 +406,7 @@ impl PictureMobverApp {
                 self.downloads.items.len()
             ))
             .size(10.0)
-            .color(Color32::from_rgb(114, 123, 138)),
+            .color(Color32::from_rgb(95, 95, 95)),
         );
     }
 }

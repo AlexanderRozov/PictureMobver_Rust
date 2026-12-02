@@ -131,13 +131,13 @@ impl eframe::App for PictureMobverApp {
         self.handle_close(ctx);
 
         egui::TopBottomPanel::top("main_tabs")
-            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(32, 35, 41)).inner_margin(8.0))
+            .frame(egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(8.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(
                         egui::RichText::new("PICTUREMOBVER")
                             .size(18.0)
-                            .color(egui::Color32::from_rgb(232, 234, 240)),
+                            .color(egui::Color32::from_rgb(20, 20, 20)),
                     );
                     ui.separator();
                     ui.selectable_value(&mut self.tab, Tab::Local, "Local Browser");
@@ -150,7 +150,7 @@ impl eframe::App for PictureMobverApp {
                         ui.label(
                             egui::RichText::new("UI")
                                 .size(10.0)
-                                .color(egui::Color32::from_rgb(146, 153, 166)),
+                                .color(egui::Color32::from_rgb(82, 82, 82)),
                         );
                         let mut scale = self.ui_scale;
                         if ui
@@ -169,26 +169,26 @@ impl eframe::App for PictureMobverApp {
             });
 
         egui::TopBottomPanel::bottom("status_bar")
-            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(32, 35, 41)).inner_margin(8.0))
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(255, 255, 255)).inner_margin(8.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(&self.status)
                             .size(11.0)
-                            .color(egui::Color32::from_rgb(170, 176, 188)),
+                            .color(egui::Color32::from_rgb(65, 65, 65)),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(&self.local.file_info)
                                 .size(11.0)
-                                .color(egui::Color32::from_rgb(146, 153, 166)),
+                                .color(egui::Color32::from_rgb(82, 82, 82)),
                         );
                     });
                 });
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(21, 23, 27)).inner_margin(8.0))
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(255, 255, 255)).inner_margin(8.0))
             .show(ctx, |ui| match self.tab {
                 Tab::Local => self.local_ui(ctx, ui),
                 Tab::Gallery => self.gallery_ui(ctx, ui),
@@ -261,16 +261,16 @@ fn show_startup_error(message: &str) {
 }
 
 fn apply_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = egui::Color32::from_rgb(21, 23, 27);
-    visuals.window_fill = egui::Color32::from_rgb(28, 31, 37);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(13, 15, 18);
-    visuals.faint_bg_color = egui::Color32::from_rgb(28, 31, 37);
-    visuals.override_text_color = Some(egui::Color32::from_rgb(232, 234, 240));
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(40, 44, 52);
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(52, 57, 67);
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(64, 70, 82);
-    visuals.selection.bg_fill = egui::Color32::from_rgb(44, 92, 150);
+    let mut visuals = egui::Visuals::light();
+    visuals.panel_fill = egui::Color32::WHITE;
+    visuals.window_fill = egui::Color32::WHITE;
+    visuals.extreme_bg_color = egui::Color32::from_rgb(250, 250, 250);
+    visuals.faint_bg_color = egui::Color32::from_rgb(248, 248, 248);
+    visuals.override_text_color = Some(egui::Color32::BLACK);
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(235, 235, 235);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(225, 225, 225);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(210, 210, 210);
+    visuals.selection.bg_fill = egui::Color32::from_rgb(190, 215, 245);
     ctx.set_visuals(visuals);
     ctx.style_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
