@@ -1,0 +1,369 @@
+﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod download_all;
+mod downloads;
+mod duplicates;
+mod gallery;
+mod loaders;
+mod local;
+mod retouch;
+mod settings;
+mod util;
+mod viewer;
+
+use eframe::egui;
+use picturemobver_core::gallery::GallerySourceProvider;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Local,
+    Gallery,
+    Downloads,
+}
+
+pub struct PictureMobverApp {
+    pub tab: Tab,
+    pub local: local::LocalState,
+    pub gallery: gallery::GalleryState,
+    pub downloads: downloads::DownloadsState,
+    pub settings: settings::AppSettings,
+    pub settings_open: bool,
+    pub ui_scale: f32,
+    pub status: String,
+    pub viewer: viewer::ViewerState,
+    pub duplicates: duplicates::DuplicatesState,
+    pub retouch: retouch::RetouchState,
+    pub quit_requested: bool,
+    tray: Option<tray_icon::TrayIcon>,
+    tray_show_id: Option<tray_icon::menu::MenuId>,
+    tray_quit_id: Option<tray_icon::menu::MenuId>,
+}
+
+impl PictureMobverApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let settings = settings::AppSettings::load();
+        let ui_scale = settings.ui_scale.clamp(0.8, 1.2);
+        cc.egui_ctx.set_zoom_factor(ui_scale);
+        apply_theme(&cc.egui_ctx);
+
+        let providers =
+            picturemobver_infrastructure::sources::default_gallery_providers().unwrap_or_default();
+        let selected_sources: HashSet<String> = if settings.selected_sources.is_empty() {
+            ["danbooru".to_string()].into_iter().collect()
+        } else {
+            settings.selected_sources.iter().cloned().collect()
+        };
+        let gallery = gallery::GalleryState::new(
+            providers,
+            selected_sources,
+            &settings,
+        );
+        let local = local::LocalState::new(&settings);
+        let downloads = downloads::DownloadsState::new(gallery.queue.clone());
+        let duplicates = duplicates::DuplicatesState::new(&settings);
+        let (tray, tray_show_id, tray_quit_id) = create_tray_icon();
+
+        Self {
+            tab: Tab::Local,
+            local,
+            gallery,
+            downloads,
+            settings,
+            settings_open: false,
+            ui_scale,
+            status: "Ready".into(),
+            viewer: viewer::ViewerState::new(),
+            duplicates,
+            retouch: retouch::RetouchState::default(),
+            quit_requested: false,
+            tray,
+            tray_show_id,
+            tray_quit_id,
+        }
+    }
+
+    pub fn start_local_scan(&mut self, ctx: &egui::Context) {
+        self.local.start_scan(ctx);
+    }
+
+    pub fn open_retouch(&mut self, path: std::path::PathBuf, ctx: &egui::Context) {
+        if let Err(error) = self.retouch.open(path, ctx) {
+            self.status = format!("Could not open Retouch: {error}");
+        }
+    }
+
+    fn handle_tray_events(&mut self, ctx: &egui::Context) {
+        while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
+            if Some(&event.id) == self.tray_quit_id.as_ref() {
+                self.quit_requested = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if Some(&event.id) == self.tray_show_id.as_ref() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+    }
+
+    fn handle_close(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|input| input.viewport().close_requested()) {
+            return;
+        }
+        if self.quit_requested || self.tray.is_none() {
+            self.save_settings();
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+}
+
+impl eframe::App for PictureMobverApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        static FIRST_FRAME_LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !FIRST_FRAME_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            log_startup("first frame rendered; UI is running");
+        }
+        self.handle_tray_events(ctx);
+        self.handle_close(ctx);
+
+        egui::TopBottomPanel::top("main_tabs")
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(32, 35, 41)).inner_margin(8.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(
+                        egui::RichText::new("PICTUREMOBVER")
+                            .size(18.0)
+                            .color(egui::Color32::from_rgb(232, 234, 240)),
+                    );
+                    ui.separator();
+                    ui.selectable_value(&mut self.tab, Tab::Local, "Local Browser");
+                    ui.selectable_value(&mut self.tab, Tab::Gallery, "Gallery Browser");
+                    ui.selectable_value(&mut self.tab, Tab::Downloads, "Downloads");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Settings").clicked() {
+                            self.settings_open = true;
+                        }
+                        ui.label(
+                            egui::RichText::new("UI")
+                                .size(10.0)
+                                .color(egui::Color32::from_rgb(146, 153, 166)),
+                        );
+                        let mut scale = self.ui_scale;
+                        if ui
+                            .add_sized(
+                                [90.0, 18.0],
+                                egui::Slider::new(&mut scale, 0.8..=1.2).show_value(false),
+                            )
+                            .changed()
+                        {
+                            self.ui_scale = scale;
+                            ctx.set_zoom_factor(scale);
+                            self.save_settings();
+                        }
+                    });
+                });
+            });
+
+        egui::TopBottomPanel::bottom("status_bar")
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(32, 35, 41)).inner_margin(8.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(&self.status)
+                            .size(11.0)
+                            .color(egui::Color32::from_rgb(170, 176, 188)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(&self.local.file_info)
+                                .size(11.0)
+                                .color(egui::Color32::from_rgb(146, 153, 166)),
+                        );
+                    });
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(21, 23, 27)).inner_margin(8.0))
+            .show(ctx, |ui| match self.tab {
+                Tab::Local => self.local_ui(ctx, ui),
+                Tab::Gallery => self.gallery_ui(ctx, ui),
+                Tab::Downloads => self.downloads_ui(ctx, ui),
+            });
+
+        self.settings_ui(ctx);
+        self.viewer_ui(ctx);
+        self.duplicates_ui(ctx);
+        self.retouch_ui(ctx);
+
+        if self.local.scanning
+            || self.gallery.searching
+            || self.gallery.queue_running
+            || self.gallery.download_running
+            || self.duplicates.scanning
+            || self.retouch.saving
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_settings();
+    }
+}
+
+/// Where startup diagnostics are written. Release builds use the Windows
+/// subsystem, so without this file a launch failure would be completely silent.
+fn startup_log_path() -> std::path::PathBuf {
+    picturemobver_infrastructure::ensure_app_data_directory().join("startup.log")
+}
+
+fn log_startup(message: &str) {
+    use std::io::Write;
+    let path = startup_log_path();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(
+            file,
+            "[{}] {}",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+            message
+        );
+    }
+}
+
+fn install_panic_logger() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log_startup(&format!("PANIC: {info}"));
+        default_hook(info);
+    }));
+}
+
+fn show_startup_error(message: &str) {
+    log_startup(&format!("STARTUP ERROR: {message}"));
+    let details = startup_log_path();
+    let _ = rfd::MessageDialog::new()
+        .set_title("PictureMobver could not start")
+        .set_description(format!(
+            "{message}\n\nDetails were written to:\n{}",
+            details.display()
+        ))
+        .set_level(rfd::MessageLevel::Error)
+        .show();
+}
+
+fn apply_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = egui::Color32::from_rgb(21, 23, 27);
+    visuals.window_fill = egui::Color32::from_rgb(28, 31, 37);
+    visuals.extreme_bg_color = egui::Color32::from_rgb(13, 15, 18);
+    visuals.faint_bg_color = egui::Color32::from_rgb(28, 31, 37);
+    visuals.override_text_color = Some(egui::Color32::from_rgb(232, 234, 240));
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(40, 44, 52);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(52, 57, 67);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(64, 70, 82);
+    visuals.selection.bg_fill = egui::Color32::from_rgb(44, 92, 150);
+    ctx.set_visuals(visuals);
+    ctx.style_mut(|style| {
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    });
+}
+
+fn create_tray_icon() -> (
+    Option<tray_icon::TrayIcon>,
+    Option<tray_icon::menu::MenuId>,
+    Option<tray_icon::menu::MenuId>,
+) {
+    use tray_icon::menu::{Menu, MenuItem};
+    use tray_icon::{Icon, TrayIconBuilder};
+
+    let menu = Menu::new();
+    let show = MenuItem::new("Show PictureMobver", true, None);
+    let quit = MenuItem::new("Quit", true, None);
+    if menu.append(&show).is_err() || menu.append(&quit).is_err() {
+        return (None, None, None);
+    }
+    let show_id = show.id().clone();
+    let quit_id = quit.id().clone();
+
+    let size = 32u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 - size as f32 / 2.0;
+            let dy = y as f32 - size as f32 / 2.0;
+            let inside = dx * dx + dy * dy < (size as f32 * 0.45).powi(2);
+            if inside {
+                rgba.extend_from_slice(&[76, 154, 255, 255]);
+            } else {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    let Ok(icon) = Icon::from_rgba(rgba, size, size) else {
+        return (None, None, None);
+    };
+    let tray = TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip("PictureMobver")
+        .with_icon(icon)
+        .build()
+        .ok();
+    if tray.is_some() {
+        (tray, Some(show_id), Some(quit_id))
+    } else {
+        (None, None, None)
+    }
+}
+
+pub fn sources_apply_credentials(
+    providers: &[Arc<dyn GallerySourceProvider>],
+    api_key: &str,
+    user_id: &str,
+) {
+    picturemobver_infrastructure::sources::apply_rule34_credentials(
+        providers,
+        (!api_key.trim().is_empty()).then(|| api_key.trim().to_string()),
+        (!user_id.trim().is_empty()).then(|| user_id.trim().to_string()),
+    );
+}
+
+fn main() -> eframe::Result {
+    install_panic_logger();
+    log_startup("--- PictureMobver starting ---");
+    log_startup(&format!("exe: {:?}", std::env::current_exe()));
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("PictureMobver")
+            .with_inner_size([1500.0, 900.0])
+            .with_min_inner_size([1050.0, 650.0]),
+        ..Default::default()
+    };
+    log_startup("creating native window (glow renderer)");
+    let result = eframe::run_native(
+        "PictureMobver",
+        options,
+        Box::new(|cc| {
+            log_startup("window created; building application state");
+            Ok(Box::new(PictureMobverApp::new(cc)))
+        }),
+    );
+    match &result {
+        Ok(()) => log_startup("event loop exited normally"),
+        Err(error) => {
+            show_startup_error(&format!(
+                "PictureMobver could not open its window.\n\n{error}"
+            ));
+        }
+    }
+    result
+}

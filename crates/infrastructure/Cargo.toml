@@ -1,0 +1,25 @@
+[package]
+name = "picturemobver-infrastructure"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+picturemobver-core = { path = "../core" }
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+image.workspace = true
+sha2.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+quick-xml.workspace = true
+percent-encoding.workspace = true
+dirs.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+trash.workspace = true
+num_cpus.workspace = true

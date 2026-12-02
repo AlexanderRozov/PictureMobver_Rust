@@ -1,0 +1,7 @@
+﻿[package]
+name = "picturemobver-application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+picturemobver-core = { path = "../core" }

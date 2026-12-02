@@ -1,0 +1,22 @@
+﻿[package]
+name = "picturemobver"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+picturemobver-core = { path = "../core" }
+picturemobver-application = { path = "../application" }
+picturemobver-infrastructure = { path = "../infrastructure" }
+eframe.workspace = true
+egui_extras.workspace = true
+egui = "0.32"
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+image.workspace = true
+regex.workspace = true
+rfd.workspace = true
+trash.workspace = true
+url.workspace = true
+tray-icon.workspace = true
