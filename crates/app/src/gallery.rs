@@ -1575,6 +1575,26 @@ impl PictureMobverApp {
                             .color(Color32::from_rgb(82, 82, 82)),
                     );
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Parallel queue slots");
+                    if ui.add(
+                        egui::Slider::new(&mut self.gallery.download_lanes, 1..=4)
+                            .show_value(true),
+                    ).changed() {
+                        self.downloads.set_concurrency_limit(self.gallery.download_lanes);
+                        self.save_settings();
+                    }
+                });
+                for lane in self.downloads.lanes.clone() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&lane.title).size(9.0));
+                        if lane.indeterminate {
+                            ui.add(egui::ProgressBar::new(0.0).desired_height(6.0).animate(true));
+                        } else {
+                            ui.add(egui::ProgressBar::new(lane.progress).desired_height(6.0));
+                        }
+                    });
+                }
 
                 ui.collapsing("Download all pages / sources", |ui| {
                     ui.horizontal(|ui| {
