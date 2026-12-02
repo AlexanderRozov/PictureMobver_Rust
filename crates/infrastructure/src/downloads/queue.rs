@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -93,6 +93,7 @@ impl GalleryDownloadQueueItem {
 
 #[derive(Debug, Clone)]
 pub enum QueueEvent {
+    Lane { lane: usize, title: String, progress: f32, indeterminate: bool },
     Progress(DownloadProgress),
     ItemUpdated(GalleryDownloadQueueItem),
     Finished,
@@ -105,48 +106,56 @@ struct Inner {
 }
 
 struct GlobalSlots {
-    active: Mutex<usize>,
+    active: Mutex<Vec<bool>>,
     changed: Condvar,
-    maximum: usize,
+    maximum: AtomicUsize,
 }
 
 impl GlobalSlots {
     fn new(maximum: usize) -> Self {
         Self {
-            active: Mutex::new(0),
+            active: Mutex::new(vec![false; 4]),
             changed: Condvar::new(),
-            maximum,
+            maximum: AtomicUsize::new(maximum.clamp(1, 4)),
         }
     }
 
-    fn acquire(&self, cancelled: &AtomicBool) -> bool {
+    fn set_maximum(&self, maximum: usize) {
+        self.maximum.store(maximum.clamp(1, 4), Ordering::SeqCst);
+        self.changed.notify_all();
+    }
+
+    fn acquire(&self, cancelled: &AtomicBool) -> Option<usize> {
         let mut active = self.active.lock().unwrap();
-        while *active >= self.maximum {
-            if cancelled.load(Ordering::SeqCst) {
-                return false;
+        loop {
+            let maximum = self.maximum.load(Ordering::SeqCst).min(active.len());
+            if let Some(index) = active[..maximum].iter().position(|used| !*used) {
+                active[index] = true;
+                return Some(index + 1);
             }
-            let (guard, timeout) = self
+            if cancelled.load(Ordering::SeqCst) {
+                return None;
+            }
+            let (guard, _) = self
                 .changed
                 .wait_timeout(active, Duration::from_millis(100))
                 .unwrap();
             active = guard;
-            if timeout.timed_out() && cancelled.load(Ordering::SeqCst) {
-                return false;
-            }
         }
-        *active += 1;
-        true
     }
 
-    fn release(&self) {
+    fn release(&self, lane: usize) {
         let mut active = self.active.lock().unwrap();
-        *active = active.saturating_sub(1);
+        if let Some(slot) = lane.checked_sub(1).and_then(|index| active.get_mut(index)) {
+            *slot = false;
+        }
         self.changed.notify_all();
     }
 
     fn status(&self) -> (usize, usize, usize) {
-        let active = *self.active.lock().unwrap();
-        (self.maximum, self.maximum, active)
+        let active = self.active.lock().unwrap();
+        let maximum = self.maximum.load(Ordering::SeqCst);
+        (maximum, maximum, active.iter().filter(|used| **used).count())
     }
 }
 
@@ -231,6 +240,10 @@ impl GalleryDownloadQueue {
 
     pub fn get_concurrency_status(&self) -> (usize, usize, usize) {
         self.global_slots.status()
+    }
+
+    pub fn set_concurrency_limit(&self, maximum: usize) {
+        self.global_slots.set_maximum(maximum);
     }
 
     pub fn load(&self) -> Result<(), String> {
@@ -531,7 +544,7 @@ impl GalleryDownloadQueue {
     ) -> Result<(), String> {
         self.load()?;
         let mut handles = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..4 {
             let provider = provider.clone();
             let events = events.clone();
             let cancelled = cancelled.clone();
@@ -694,7 +707,7 @@ impl SharedQueue {
                 let _ = events.send(QueueEvent::ItemUpdated(item.clone()));
             }
 
-            if !self.global_slots.acquire(&cancelled) {
+            let Some(lane) = self.global_slots.acquire(&cancelled) else {
                 self.update(
                     &item,
                     GalleryDownloadStatus::Pending,
@@ -703,10 +716,27 @@ impl SharedQueue {
                     &events,
                 );
                 return;
+            };
+            let lane_label = format!("Lane {lane} · {} #{}", item.source_id, item.post_id);
+            if let Some(events) = &events {
+                let _ = events.send(QueueEvent::Lane {
+                    lane,
+                    title: lane_label.clone(),
+                    progress: 0.0,
+                    indeterminate: true,
+                });
             }
 
-            let result = self.download_with_retries(&provider, &item, &events, &cancelled);
-            self.global_slots.release();
+            let result = self.download_with_retries(&provider, &item, &events, &cancelled, lane, &lane_label);
+            self.global_slots.release(lane);
+            if let Some(events) = &events {
+                let _ = events.send(QueueEvent::Lane {
+                    lane,
+                    title: format!("Lane {lane} · idle"),
+                    progress: 0.0,
+                    indeterminate: false,
+                });
+            }
 
             match result {
                 Ok(path) => {
@@ -779,6 +809,8 @@ impl SharedQueue {
         item: &GalleryDownloadQueueItem,
         events: &Option<Sender<QueueEvent>>,
         cancelled: &AtomicBool,
+        lane: usize,
+        lane_label: &str,
     ) -> Result<PathBuf, String> {
         if let Some(existing) = find_existing_downloaded_path(provider.as_ref(), item) {
             return Ok(existing);
@@ -790,6 +822,16 @@ impl SharedQueue {
             }
             let mut progress_callback = |progress: DownloadProgress| {
                 if let Some(events) = events {
+                    let fraction = progress.total_bytes
+                        .filter(|total| *total > 0)
+                        .map(|total| (progress.bytes_received as f32 / total as f32).clamp(0.0, 1.0))
+                        .unwrap_or(0.0);
+                    let _ = events.send(QueueEvent::Lane {
+                        lane,
+                        title: lane_label.to_string(),
+                        progress: fraction,
+                        indeterminate: fraction <= 0.0 && !progress.is_completed,
+                    });
                     let _ = events.send(QueueEvent::Progress(progress));
                 }
             };
