@@ -534,8 +534,8 @@ impl GalleryDownloadQueue {
         Ok(count)
     }
 
-    /// Processes pending items for one provider with three workers. The shared
-    /// global slot controller keeps the whole app at three active file downloads.
+    /// Processes pending items for one provider with four workers. The shared
+    /// global slot controller applies the user-selected app-wide concurrency limit.
     pub fn process_pending(
         &self,
         provider: Arc<dyn GallerySourceProvider>,
