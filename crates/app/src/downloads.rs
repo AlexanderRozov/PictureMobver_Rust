@@ -11,6 +11,15 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+#[derive(Clone)]
+pub struct QueueLaneState {
+    pub number: usize,
+    pub title: String,
+    pub progress: f32,
+    pub indeterminate: bool,
+    pub lanes: Vec<QueueLaneState>,
+}
+
 pub struct DownloadsState {
     pub queue: Arc<GalleryDownloadQueue>,
     pub items: Vec<GalleryDownloadQueueItem>,
@@ -44,12 +53,17 @@ impl DownloadsState {
             current_speed: "0 B/s".into(),
             progress: 0.0,
             indeterminate: false,
+            lanes: Vec::new(),
         }
     }
 
     pub fn refresh(&mut self) {
         self.items = self.queue.items();
         self.order = self.queue.queue_order();
+    }
+
+    pub fn set_concurrency_limit(&mut self, maximum: usize) {
+        self.queue.set_concurrency_limit(maximum);
     }
 
     pub fn start(&mut self, registry: &GallerySourceProviderRegistry) {
@@ -62,6 +76,13 @@ impl DownloadsState {
         let (tx, rx) = unbounded();
         self.rx = Some(rx);
         self.running = true;
+        let lane_count = self.queue.get_concurrency_status().0;
+        self.lanes = (1..=lane_count).map(|number| QueueLaneState {
+            number,
+            title: format!("Lane {number} · idle"),
+            progress: 0.0,
+            indeterminate: false,
+        }).collect();
         self.status = "Starting downloads…".into();
 
         let queue = self.queue.clone();
@@ -151,7 +172,12 @@ impl DownloadsState {
             if self.queue.pending_count() == 0 {
                 self.running = false;
                 self.rx = None;
-                self.current_label = "All downloads finished".into();
+                for lane in &mut self.lanes {
+                lane.title = format!("Lane {} · idle", lane.number);
+                lane.progress = 0.0;
+                lane.indeterminate = false;
+            }
+            self.current_label = "All downloads finished".into();
                 self.current_speed = "0 B/s".into();
                 self.progress = 1.0;
                 self.indeterminate = false;
@@ -238,6 +264,7 @@ impl DownloadsState {
 
 impl PictureMobverApp {
     pub fn start_gallery_downloads(&mut self) {
+        self.downloads.set_concurrency_limit(self.gallery.download_lanes);
         self.downloads.start(&self.gallery.providers);
     }
 
@@ -363,6 +390,17 @@ impl PictureMobverApp {
                         .color(Color32::from_rgb(82, 82, 82)),
                 );
             });
+        for lane in &self.downloads.lanes {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&lane.title).size(10.0));
+                let bar = egui::ProgressBar::new(lane.progress).desired_height(7.0);
+                if lane.indeterminate {
+                    ui.add(egui::ProgressBar::new(0.0).desired_height(7.0).animate(true));
+                } else {
+                    ui.add(bar);
+                }
+            });
+        }
         ui.add_space(8.0);
 
         egui::ScrollArea::vertical()
