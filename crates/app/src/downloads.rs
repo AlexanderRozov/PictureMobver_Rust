@@ -17,7 +17,6 @@ pub struct QueueLaneState {
     pub title: String,
     pub progress: f32,
     pub indeterminate: bool,
-    pub lanes: Vec<QueueLaneState>,
 }
 
 pub struct DownloadsState {
@@ -33,6 +32,7 @@ pub struct DownloadsState {
     pub current_speed: String,
     pub progress: f32,
     pub indeterminate: bool,
+    pub lanes: Vec<QueueLaneState>,
 }
 
 impl DownloadsState {
