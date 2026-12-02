@@ -1,3 +1,5 @@
+pub mod compressor;
+
 use image::{AnimationDecoder, DynamicImage, GenericImageView, ImageReader, RgbaImage};
 use picturemobver_core::gallery::ImageSourceProvider;
 use picturemobver_core::models::{ImageAsset, ImagePreview};

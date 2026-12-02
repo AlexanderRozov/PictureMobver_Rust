@@ -2,6 +2,7 @@
 
 mod download_all;
 mod downloads;
+mod compressor;
 mod duplicates;
 mod gallery;
 mod loaders;
@@ -21,6 +22,7 @@ pub enum Tab {
     Local,
     Gallery,
     Downloads,
+    Compressor,
 }
 
 pub struct PictureMobverApp {
@@ -28,6 +30,7 @@ pub struct PictureMobverApp {
     pub local: local::LocalState,
     pub gallery: gallery::GalleryState,
     pub downloads: downloads::DownloadsState,
+    pub compressor: compressor::CompressorState,
     pub settings: settings::AppSettings,
     pub settings_open: bool,
     pub ui_scale: f32,
@@ -70,6 +73,7 @@ impl PictureMobverApp {
             local,
             gallery,
             downloads,
+            compressor: compressor::CompressorState::default(),
             settings,
             settings_open: false,
             ui_scale,
@@ -143,6 +147,7 @@ impl eframe::App for PictureMobverApp {
                     ui.selectable_value(&mut self.tab, Tab::Local, "Local Browser");
                     ui.selectable_value(&mut self.tab, Tab::Gallery, "Gallery Browser");
                     ui.selectable_value(&mut self.tab, Tab::Downloads, "Downloads");
+                    ui.selectable_value(&mut self.tab, Tab::Compressor, "Compressor");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Settings").clicked() {
                             self.settings_open = true;
@@ -193,6 +198,7 @@ impl eframe::App for PictureMobverApp {
                 Tab::Local => self.local_ui(ctx, ui),
                 Tab::Gallery => self.gallery_ui(ctx, ui),
                 Tab::Downloads => self.downloads_ui(ctx, ui),
+                Tab::Compressor => self.compressor.ui(ui, ctx),
             });
 
         self.settings_ui(ctx);
@@ -206,6 +212,7 @@ impl eframe::App for PictureMobverApp {
             || self.gallery.download_running
             || self.duplicates.scanning
             || self.retouch.saving
+            || self.compressor.running
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
