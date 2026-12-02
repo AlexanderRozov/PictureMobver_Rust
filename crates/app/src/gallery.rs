@@ -267,6 +267,16 @@ impl GalleryState {
         self.local_index_directory = Some(directory);
     }
 
+    pub fn refresh_local_index(&mut self) {
+        let Some(directory) = self.destination.clone() else {
+            self.local_files.clear();
+            self.local_index_directory = None;
+            return;
+        };
+        self.local_files = util::build_local_gallery_index(&directory);
+        self.local_index_directory = Some(directory);
+    }
+
     pub fn local_file_for(&self, post: &GalleryPost) -> Option<&LocalGalleryFile> {
         self.local_files
             .get(&format!("{}_{}", post.source_id, post.id))
@@ -1144,7 +1154,16 @@ impl PictureMobverApp {
             self.gallery.ensure_preview(ctx);
         }
         if self.downloads.running {
+            let completed_before = self.downloads.items.iter()
+                .filter(|item| item.status == GalleryDownloadStatus::Completed)
+                .count();
             self.downloads.drain_events();
+            let completed_after = self.downloads.items.iter()
+                .filter(|item| item.status == GalleryDownloadStatus::Completed)
+                .count();
+            if completed_after > completed_before {
+                self.gallery.refresh_local_index();
+            }
         }
 
         egui::TopBottomPanel::top("gallery_toolbar")
