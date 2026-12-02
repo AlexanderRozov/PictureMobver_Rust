@@ -1522,6 +1522,8 @@ impl PictureMobverApp {
                         .clicked()
                     {
                         self.gallery.enqueue_all();
+                        // Match the C# gallery workflow: enqueue the visible results and start the queue.
+                        self.start_gallery_downloads();
                     }
                     if ui
                         .add_enabled(self.downloads.running, egui::Button::new("Pause queue"))
@@ -1970,6 +1972,24 @@ impl PictureMobverApp {
                                                         ),
                                                     )
                                                 };
+                                                if local.is_some() {
+                                                    let badge = egui::Rect::from_min_size(
+                                                        image_response.rect.min + egui::vec2(6.0, 6.0),
+                                                        egui::vec2(62.0, 18.0),
+                                                    );
+                                                    ui.painter().rect_filled(
+                                                        badge,
+                                                        4.0,
+                                                        Color32::from_rgb(36, 74, 56),
+                                                    );
+                                                    ui.painter().text(
+                                                        badge.center(),
+                                                        egui::Align2::CENTER_CENTER,
+                                                        "DOWNLOADED",
+                                                        egui::FontId::proportional(8.0),
+                                                        Color32::from_rgb(210, 245, 220),
+                                                    );
+                                                }
                                                 let caption = if local.is_some() {
                                                     RichText::new(format!(
                                                         "{} #{} · local",
