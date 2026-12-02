@@ -139,6 +139,13 @@ impl DownloadsState {
         let mut finished = false;
         for event in events {
             match event {
+                    QueueEvent::Lane { lane, title, progress, indeterminate } => {
+                        if let Some(state) = self.lanes.iter_mut().find(|state| state.number == lane) {
+                            state.title = title;
+                            state.progress = progress;
+                            state.indeterminate = indeterminate;
+                        }
+                    }
                     QueueEvent::Progress(progress) => {
                         self.apply_progress(progress);
                     }
