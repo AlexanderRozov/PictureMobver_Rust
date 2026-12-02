@@ -335,3 +335,11 @@ fn format_bytes(bytes: u64) -> String {
     }
     format!("{value:.2} {}", UNITS[unit])
 }
+
+
+impl Drop for CompressorState {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.pause_flag.store(false, Ordering::SeqCst);
+    }
+}
