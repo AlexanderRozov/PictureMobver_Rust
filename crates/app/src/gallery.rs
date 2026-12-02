@@ -792,9 +792,20 @@ impl GalleryState {
             self.queue_status = "Choose a gallery destination folder first.".into();
             return 0;
         };
-        match self.queue.enqueue(posts, &destination) {
+        let already_local = posts
+            .iter()
+            .filter(|post| self.local_file_for(post).is_some())
+            .count();
+        let pending: Vec<GalleryPost> = posts
+            .iter()
+            .filter(|post| self.local_file_for(post).is_none())
+            .cloned()
+            .collect();
+        match self.queue.enqueue(&pending, &destination) {
             Ok(count) => {
-                self.queue_status = format!("Queued {count} post(s).");
+                self.queue_status = format!(
+                    "Queued {count} post(s) · skipped {already_local} already downloaded locally."
+                );
                 self.queue_items = self.queue.items();
                 count
             }
