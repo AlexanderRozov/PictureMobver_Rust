@@ -273,6 +273,8 @@ impl PictureMobverApp {
                     if self.x_scanning {
                         let _ = webview.evaluate_script("window.__pictureMobverStop?.();");
                         self.x_scanning = false;
+                    } else if self.x_batch_waiting {
+                        self.x_browser_status = "The current download batch must finish before collection can restart.".into();
                     } else if self.gallery.destination.as_ref().is_none_or(|path| !path.is_dir()) {
                         self.x_browser_status = "Choose a valid download folder before starting collection.".into();
                     } else {
