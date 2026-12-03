@@ -7,6 +7,7 @@ use picturemobver_core::models::{
     file_stem, ImageFile, ImageSourceRequest, SortDestination, SortMode,
 };
 use picturemobver_core::sort::FileSortService;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
@@ -472,6 +473,21 @@ impl PictureMobverApp {
                     }
                 });
                 ui.add_space(4.0);
+                let mut duplicate_markers: HashMap<PathBuf, (String, Color32)> = HashMap::new();
+                if let Some(result) = self.duplicates.result.as_ref() {
+                    for group in &result.exact_groups {
+                        let label = format!("EXACT · {} copies · recoverable {}", group.files.len(), util::format_byte_count(group.wasted_bytes()));
+                        for file in &group.files {
+                            duplicate_markers.insert(file.full_path.clone(), (label.clone(), Color32::from_rgb(190, 55, 55)));
+                        }
+                    }
+                    for group in &result.visual_groups {
+                        let label = format!("VISUAL · {} copies · recoverable {}", group.files.len(), util::format_byte_count(group.wasted_bytes()));
+                        for file in &group.files {
+                            duplicate_markers.entry(file.full_path.clone()).or_insert_with(|| (label.clone(), Color32::from_rgb(190, 125, 35)));
+                        }
+                    }
+                }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -481,12 +497,21 @@ impl PictureMobverApp {
                                 continue;
                             };
                             let selected = self.local.selected == Some(position);
-                            let label = RichText::new(image.file_name()).size(self.local.list_font_size);
-                            let response = ui.selectable_label(selected, label);
+                            let response = ui.horizontal(|ui| {
+                                let label = RichText::new(image.file_name()).size(self.local.list_font_size);
+                                let response = ui.selectable_label(selected, label);
+                                if let Some((marker, color)) = duplicate_markers.get(&image.full_path) {
+                                    ui.colored_label(*color, marker.split('·').next().unwrap_or("DUPLICATE"));
+                                }
+                                response
+                            }).inner;
                             if response.clicked() {
                                 clicked = Some(position);
                             }
-                            response.on_hover_text(image.full_path.display().to_string());
+                            let tooltip = duplicate_markers.get(&image.full_path)
+                                .map(|(marker, _)| format!("{}\n{}\n{}", image.full_path.display(), marker, "Open Find duplicates to review the full group."))
+                                .unwrap_or_else(|| image.full_path.display().to_string());
+                            response.on_hover_text(tooltip);
                         }
                         if let Some(position) = clicked {
                             self.local.selected = Some(position);
