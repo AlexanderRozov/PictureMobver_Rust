@@ -229,6 +229,24 @@ impl PictureMobverApp {
                 if let Some(path) = util::pick_folder("Choose X download folder") {
                     self.gallery.set_destination(path);
                     self.save_settings();
+                    match self.x_provider.drain_pending_downloads() {
+                        Ok(posts) if !posts.is_empty() => {
+                            self.x_batch_post_ids = posts.iter().map(|post| post.id).collect();
+                            self.x_batch_waiting = true;
+                            if let Some(destination) = self.gallery.destination.clone() {
+                                match self.gallery.queue.enqueue(&posts, &destination) {
+                                    Ok(_) => self.downloads.start(&self.gallery.providers),
+                                    Err(error) => {
+                                        self.x_batch_waiting = false;
+                                        self.x_batch_post_ids.clear();
+                                        self.x_browser_status = format!("X queue error: {error}");
+                                    }
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(error) => self.x_browser_status = format!("X capture queue error: {error}"),
+                    }
                 }
             }
             if ui.button("Open destination").clicked() {
@@ -255,8 +273,8 @@ impl PictureMobverApp {
                         let interval = (self.x_scroll_interval * 1000.0).round().clamp(500.0, 5000.0) as u64;
                         self.x_batch_waiting = false;
                         self.x_batch_post_ids.clear();
-                        let _ = webview.evaluate_script(&format!("window.__pictureMobverStart?.({interval}, 10);"));
                         self.x_scanning = true;
+                        let _ = webview.evaluate_script(&format!("window.__pictureMobverStart?.({interval}, 10);"));
                     }
                 }
             }
@@ -586,6 +604,9 @@ impl eframe::App for PictureMobverApp {
             || self.gallery.searching
             || self.gallery.queue_running
             || self.gallery.download_running
+            || self.downloads.running
+            || self.x_scanning
+            || self.x_batch_waiting
             || self.duplicates.scanning
             || self.retouch.saving
             || self.compressor.running
