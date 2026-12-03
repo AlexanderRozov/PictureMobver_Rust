@@ -243,9 +243,13 @@ fn normalize_media_url(raw: &str) -> Option<(String, String, String, String)> {
             .unwrap_or("jpg")
             .to_string());
     let extension = normalize_extension(&format);
+    let retained_query: Vec<(String, String)> = url.query_pairs()
+        .filter(|(key, _)| key != "name")
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
     url.query_pairs_mut()
         .clear()
-        .extend_pairs(url.query_pairs().filter(|(key, _)| key != "name"));
+        .extend_pairs(retained_query.iter().map(|(key, value)| (key.as_str(), value.as_str())));
     url.query_pairs_mut().append_pair("name", "large");
     let file_url = url.to_string();
     url.query_pairs_mut()
