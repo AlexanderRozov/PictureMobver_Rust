@@ -12,12 +12,13 @@ use picturemobver_core::models::{
     GalleryPost, GalleryPostTagFilter, GallerySearchPage, GallerySearchRequest,
 };
 use picturemobver_infrastructure::downloads::{
-    GalleryDownloadOrder, GalleryDownloadQueue, GalleryDownloadQueueItem, GalleryDownloadStatus,
+    GalleryDownloadOrder, GalleryDownloadQueue, GalleryDownloadStatus,
 };
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const GALLERY_SEARCH_SAFETY_PAGE_LIMIT: u32 = 2_500;
 const GALLERY_SEARCH_PAGE_CONCURRENCY: u32 = 4;
@@ -27,7 +28,6 @@ const MAX_GELBOORU_CURSOR_WINDOWS: u32 = 100;
 const GALLERY_THUMBNAIL_CACHE_LIMIT: usize = 600;
 /// Decoded thumbnail pixels kept in memory (C# uses a 128 MiB bitmap cache).
 const GALLERY_THUMBNAIL_CACHE_BYTES: usize = 128 * 1024 * 1024;
-const GALLERY_THUMBNAIL_BATCH_SIZE: usize = 24;
 const GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT: usize = 10_000;
 const GALLERY_THUMBNAIL_IN_FLIGHT_LIMIT: usize = 16;
 const GALLERY_PREVIEW_MAX_ATTEMPTS: u32 = 3;
@@ -97,8 +97,6 @@ pub struct GalleryState {
     pub thumb_pending: HashSet<String>,
     pub thumb_errors: HashMap<String, String>,
     /// Thumbnail keys that have already fallen back from preview_url to file_url.
-    /// Sequential cursor for the gallery-wide background thumbnail pipeline.
-    pub thumb_cursor: usize,
     /// Keys that produced a final thumbnail result (success or failure).
     pub thumb_settled: HashSet<String>,
     /// Avoid bulk thumbnail traffic for very large result sets.
@@ -112,7 +110,8 @@ pub struct GalleryState {
     pub queue_running: bool,
     pub queue_status: String,
     pub queue_order: GalleryDownloadOrder,
-    pub queue_items: Vec<GalleryDownloadQueueItem>,
+    pub queue_status_counts: (usize, usize, usize, usize, usize),
+    last_queue_status_refresh: Instant,
     pub download_all: DownloadAllState,
     pub download_running: bool,
     /// True while a Download all session can be resumed (paused, not stopped).
@@ -155,7 +154,7 @@ impl GalleryState {
         let queue = Arc::new(GalleryDownloadQueue::new(None));
         let _ = queue.load();
         let queue_order = queue.queue_order();
-        let queue_items = queue.items();
+        let queue_status_counts = queue.status_counts();
         let page_size = if settings.download_session_page_size > 0 {
             settings.download_session_page_size
         } else {
@@ -196,7 +195,6 @@ impl GalleryState {
             thumb_bytes: 0,
             thumb_pending: HashSet::new(),
             thumb_errors: HashMap::new(),
-            thumb_cursor: 0,
             thumb_settled: HashSet::new(),
             thumbnails_suppressed_for_large_result: false,
             preview_loader: ImageLoader::new(2),
@@ -208,7 +206,8 @@ impl GalleryState {
             queue_running: false,
             queue_status: "Queue is saved automatically.".into(),
             queue_order,
-            queue_items,
+            queue_status_counts,
+            last_queue_status_refresh: Instant::now(),
             download_all: DownloadAllState::default(),
             download_running: false,
             download_session_active: settings.download_session_active,
@@ -405,7 +404,6 @@ impl GalleryState {
         self.thumb_bytes = 0;
         self.thumb_pending.clear();
         self.thumb_errors.clear();
-        self.thumb_cursor = 0;
         self.thumb_settled.clear();
         self.thumbnails_suppressed_for_large_result = false;
         self.preview_texture = None;
@@ -456,7 +454,9 @@ impl GalleryState {
             }
         }
         self.download_running = self.download_all.running;
-        self.queue_items = self.queue.items();
+        if self.last_queue_status_refresh.elapsed() >= Duration::from_millis(500) {
+            self.refresh_queue_status_counts();
+        }
         finished_cleanly
     }
 
@@ -504,7 +504,6 @@ impl GalleryState {
                     {
                         self.thumbnails_suppressed_for_large_result = true;
                         self.thumb_pending.clear();
-                        self.thumb_cursor = self.posts.len();
                         self.search_status = format!(
                             "Large result set (> {GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT}) · thumbnail downloads disabled to reduce I/O"
                         );
@@ -612,37 +611,12 @@ impl GalleryState {
                 _ => {}
             }
         }
-        self.schedule_thumbnail_prefetch();
     }
 
-    /// Continues the gallery-wide thumbnail pipeline in bounded batches. Visible
-    /// items are requested immediately by `ensure_thumbnail`, so they jump ahead
-    /// of this sequential background cursor.
-    fn schedule_thumbnail_prefetch(&mut self) {
-        if self.thumbnails_suppressed_for_large_result
-            || self.posts.is_empty()
-            || self.thumb_pending.len() >= GALLERY_THUMBNAIL_IN_FLIGHT_LIMIT
-        {
-            return;
-        }
-        let mut scheduled = 0usize;
-        while self.thumb_cursor < self.posts.len()
-            && scheduled < GALLERY_THUMBNAIL_BATCH_SIZE
-        {
-            let post = self.posts[self.thumb_cursor].clone();
-            self.thumb_cursor += 1;
-            let key = format!("{}:{}", post.source_id, post.id);
-            if self.thumb_textures.contains_key(&key)
-                || self.thumb_pending.contains(&key)
-                || self.thumb_errors.contains_key(&key)
-                || self.thumb_settled.contains(&key)
-            {
-                continue;
-            }
-            if self.request_thumbnail(&post) {
-                scheduled += 1;
-            }
-        }
+    /// Refreshes compact queue totals without cloning and sorting every queue item.
+    pub fn refresh_queue_status_counts(&mut self) {
+        self.queue_status_counts = self.queue.status_counts();
+        self.last_queue_status_refresh = Instant::now();
     }
 
     fn drain_preview(&mut self, ctx: &egui::Context) {
@@ -876,7 +850,7 @@ impl GalleryState {
                 self.queue_status = format!(
                     "Queued {count} post(s) · {already_local} already local · {ignored} ignored by extension filter."
                 );
-                self.queue_items = self.queue.items();
+                self.refresh_queue_status_counts();
                 count
             }
             Err(error) => {
@@ -970,7 +944,7 @@ impl GalleryState {
             Ok(()) => self.queue_order = order,
             Err(error) => self.queue_status = format!("Could not save queue order: {error}"),
         }
-        self.queue_items = self.queue.items();
+        self.refresh_queue_status_counts();
     }
 }
 
@@ -1581,36 +1555,8 @@ impl PictureMobverApp {
                             .strong()
                             .color(Color32::from_rgb(82, 82, 82)),
                     );
-                    let pending = self
-                        .gallery
-                        .queue_items
-                        .iter()
-                        .filter(|item| item.status == GalleryDownloadStatus::Pending)
-                        .count();
-                    let downloading = self
-                        .gallery
-                        .queue_items
-                        .iter()
-                        .filter(|item| item.status == GalleryDownloadStatus::Downloading)
-                        .count();
-                    let completed = self
-                        .gallery
-                        .queue_items
-                        .iter()
-                        .filter(|item| item.status == GalleryDownloadStatus::Completed)
-                        .count();
-                    let failed = self
-                        .gallery
-                        .queue_items
-                        .iter()
-                        .filter(|item| item.status == GalleryDownloadStatus::Failed)
-                        .count();
-                    let unavailable = self
-                        .gallery
-                        .queue_items
-                        .iter()
-                        .filter(|item| item.status == GalleryDownloadStatus::Unavailable)
-                        .count();
+                    let (pending, downloading, completed, failed, unavailable) =
+                        self.gallery.queue_status_counts;
                     ui.label(format!(
                         "{pending} pending · {downloading} downloading · {completed} completed · {failed} failed · {unavailable} unavailable"
                     ));
@@ -1655,15 +1601,15 @@ impl PictureMobverApp {
                     }
                     if ui.button("Retry failed").clicked() {
                         self.downloads.retry_failed();
-                        self.gallery.queue_items = self.gallery.queue.items();
+                        self.gallery.refresh_queue_status_counts();
                     }
                     if ui.button("Clear completed").clicked() {
                         self.downloads.clear_completed();
-                        self.gallery.queue_items = self.gallery.queue.items();
+                        self.gallery.refresh_queue_status_counts();
                     }
                     if ui.button("Clear all").clicked() {
                         self.downloads.clear_all();
-                        self.gallery.queue_items = self.gallery.queue.items();
+                        self.gallery.refresh_queue_status_counts();
                     }
                     ui.separator();
                     ui.label("Order");
