@@ -1,4 +1,4 @@
-use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use crossbeam_channel::{bounded, Receiver, Sender};
 use image::{GenericImageView, RgbaImage};
 use picturemobver_core::gallery::{GallerySourceProvider, ImageSourceProvider};
 use picturemobver_core::models::ImagePreview;
