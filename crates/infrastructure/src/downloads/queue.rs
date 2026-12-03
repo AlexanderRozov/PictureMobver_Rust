@@ -269,6 +269,25 @@ impl GalleryDownloadQueue {
         counts
     }
 
+    /// Checks only the requested queue entries without cloning the full queue.
+    pub fn are_items_terminal(&self, source_id: &str, post_ids: &[i64]) -> bool {
+        let inner = self.inner.lock().unwrap();
+        let source_id = source_id.to_string();
+        post_ids.iter().all(|post_id| {
+            inner
+                .items
+                .get(&(source_id.clone(), *post_id))
+                .is_some_and(|item| {
+                    matches!(
+                        item.status,
+                        GalleryDownloadStatus::Completed
+                            | GalleryDownloadStatus::Failed
+                            | GalleryDownloadStatus::Unavailable
+                    )
+                })
+        })
+    }
+
     pub fn get_concurrency_status(&self) -> (usize, usize, usize) {
         self.global_slots.status()
     }
