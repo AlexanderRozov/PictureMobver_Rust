@@ -417,6 +417,7 @@ impl GalleryDownloadQueue {
         let transaction = connection.transaction().map_err(|error| error.to_string())?;
         let mut added = 0;
         let mut inner = self.inner.lock().unwrap();
+        let mut committed_items = Vec::new();
         for post in posts {
             let key = (post.source_id.clone(), post.id);
             if let Some(existing) = inner.items.get(&key) {
@@ -446,10 +447,13 @@ impl GalleryDownloadQueue {
                 added_at_utc: chrono::Utc::now(),
             };
             self.upsert(&transaction, &item)?;
-            inner.items.insert(key, item);
+            committed_items.push((key, item));
             added += 1;
         }
         transaction.commit().map_err(|error| error.to_string())?;
+        for (key, item) in committed_items {
+            inner.items.insert(key, item);
+        }
         Ok(added)
     }
 
