@@ -17,6 +17,7 @@ use picturemobver_core::gallery::GallerySourceProvider;
 use picturemobver_infrastructure::sources::XWebViewGalleryProvider;
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::HashSet;
+use std::io::Write;
 use std::sync::Arc;
 use serde_json::Value;
 
@@ -134,11 +135,13 @@ impl PictureMobverApp {
         self.downloads.drain_events();
 
         while let Ok(payload) = self.x_capture_rx.try_recv() {
+            log_x_diagnostic(&format!("IPC_RECEIVED chars={}", payload.len()));
             let envelope = serde_json::from_str::<Value>(&payload).ok();
             if envelope.as_ref()
                 .and_then(|value| value.get("type"))
                 .and_then(Value::as_str) == Some("collector-finished")
             {
+                log_x_diagnostic("COLLECTOR_FINISHED");
                 self.x_scanning = false;
                 self.x_browser_status = "Reached the end of the currently available X timeline.".into();
                 continue;
@@ -146,13 +149,16 @@ impl PictureMobverApp {
 
             match self.x_provider.publish_capture(&payload, self.x_include_quoted) {
                 Ok(added) => {
+                    log_x_diagnostic(&format!("POSTS_PUBLISHED new_images={} posts={} images={} include_quoted={}", added, self.x_provider.captured_post_count(), self.x_provider.captured_image_count(), self.x_include_quoted));
                     if let Some(destination) = self.gallery.destination.clone() {
                         match self.x_provider.drain_pending_downloads() {
                             Ok(posts) if !posts.is_empty() => {
+                                log_x_diagnostic(&format!("PENDING_DRAINED images={} destination={}", posts.len(), destination.display()));
                                 self.x_batch_post_ids = posts.iter().map(|post| post.id).collect();
                                 self.x_batch_waiting = true;
                                 match self.gallery.queue.enqueue(&posts, &destination) {
                                     Ok(queued) => {
+                                        log_x_diagnostic(&format!("QUEUE_ENQUEUE_DONE queued={} batch_items={}", queued, posts.len()));
                                         self.start_x_download_workers();
                                         self.x_browser_status = format!(
                                             "Batch captured · {} new images · {} added to queue · downloading before next batch.",
@@ -172,6 +178,7 @@ impl PictureMobverApp {
                                 }
                             }
                             Ok(_) => {
+                                log_x_diagnostic("PENDING_DRAINED images=0; no download batch required");
                                 self.x_browser_status = format!(
                                     "Batch processed · {added} new images · no downloads required."
                                 );
@@ -183,11 +190,13 @@ impl PictureMobverApp {
                             }
                         }
                     } else {
+                        log_x_diagnostic("DESTINATION_MISSING; capture received but download cannot start");
                         self.x_browser_status = "Choose a download folder before starting X collection.".into();
                         self.x_scanning = false;
                     }
                 }
                 Err(error) => {
+                    log_x_diagnostic(&format!("CAPTURE_FAILED error={error}"));
                     self.x_scanning = false;
                     self.x_browser_status = format!("X capture failed: {error}");
                 }
@@ -198,6 +207,8 @@ impl PictureMobverApp {
             let batch_ids: Vec<i64> = self.x_batch_post_ids.iter().copied().collect();
             let finished = self.gallery.queue.are_items_terminal("x", &batch_ids);
             if finished {
+                let (pending, downloading, completed, failed, unavailable) = self.gallery.queue.status_counts_for_source("x");
+                log_x_diagnostic(&format!("BATCH_TERMINAL pending={} downloading={} completed={} failed={} unavailable={}", pending, downloading, completed, failed, unavailable));
                 self.x_batch_waiting = false;
                 self.x_batch_post_ids.clear();
                 self.continue_x_batch();
@@ -222,10 +233,15 @@ impl PictureMobverApp {
             let queue = self.gallery.queue.clone();
             let provider: Arc<dyn GallerySourceProvider> = self.x_provider.clone();
             let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            log_x_diagnostic("WORKER_STARTED mode=additional_x_worker");
             std::thread::spawn(move || {
-                let _ = queue.process_pending(provider, None, cancelled);
+                match queue.process_pending(provider, None, cancelled) {
+                    Ok(_) => log_x_diagnostic("WORKER_FINISHED mode=additional_x_worker"),
+                    Err(error) => log_x_diagnostic(&format!("WORKER_FAILED mode=additional_x_worker error={error}")),
+                }
             });
         } else {
+            log_x_diagnostic("WORKER_START_REQUEST mode=downloads_state");
             self.downloads.start(&self.gallery.providers);
         }
     }
@@ -241,7 +257,10 @@ impl PictureMobverApp {
                             self.x_batch_waiting = true;
                             if let Some(destination) = self.gallery.destination.clone() {
                                 match self.gallery.queue.enqueue(&posts, &destination) {
-                                    Ok(_) => self.start_x_download_workers(),
+                                    Ok(queued) => {
+                                        log_x_diagnostic(&format!("DESTINATION_QUEUE_ENQUEUE_DONE queued={} batch_items={}", queued, posts.len()));
+                                        self.start_x_download_workers();
+                                    },
                                     Err(error) => {
                                         self.x_batch_waiting = false;
                                         self.x_batch_post_ids.clear();
@@ -632,6 +651,17 @@ impl eframe::App for PictureMobverApp {
 
 /// Where startup diagnostics are written. Release builds use the Windows
 /// subsystem, so without this file a launch failure would be completely silent.
+fn x_diagnostic_log_path() -> std::path::PathBuf {
+    picturemobver_infrastructure::ensure_app_data_directory().join("x-collection.log")
+}
+
+fn log_x_diagnostic(message: &str) {
+    let path = x_diagnostic_log_path();
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{} [thread={:?}] {}", chrono::Utc::now().to_rfc3339(), std::thread::current().id(), message);
+    }
+}
+
 fn startup_log_path() -> std::path::PathBuf {
     picturemobver_infrastructure::ensure_app_data_directory().join("startup.log")
 }
