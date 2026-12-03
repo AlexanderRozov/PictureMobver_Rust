@@ -16,6 +16,7 @@ pub struct XWebViewGalleryProvider {
     posts: Arc<Mutex<Vec<GalleryPost>>>,
     pending_downloads: Arc<Mutex<Vec<GalleryPost>>>,
     seen_tweet_ids: Arc<Mutex<HashSet<String>>>,
+    tweet_ids_with_images: Arc<Mutex<HashSet<String>>>,
     client: Client,
 }
 
@@ -30,6 +31,7 @@ impl XWebViewGalleryProvider {
             posts: Arc::new(Mutex::new(Vec::new())),
             pending_downloads: Arc::new(Mutex::new(Vec::new())),
             seen_tweet_ids: Arc::new(Mutex::new(HashSet::new())),
+            tweet_ids_with_images: Arc::new(Mutex::new(HashSet::new())),
             client,
         })
     }
@@ -45,6 +47,7 @@ impl XWebViewGalleryProvider {
         let mut posts = self.posts.lock().map_err(|error| error.to_string())?;
         let mut seen_tweet_ids = self.seen_tweet_ids.lock().map_err(|error| error.to_string())?;
         let mut pending_downloads = self.pending_downloads.lock().map_err(|error| error.to_string())?;
+        let mut tweet_ids_with_images = self.tweet_ids_with_images.lock().map_err(|error| error.to_string())?;
         let mut known: HashSet<(String, i64)> = posts
             .iter()
             .map(|post| (post.source_id.clone(), post.id))
@@ -102,6 +105,7 @@ impl XWebViewGalleryProvider {
                 };
                 posts.push(post.clone());
                 pending_downloads.push(post);
+                tweet_ids_with_images.insert(tweet_id.to_string());
                 added += 1;
             }
         }
@@ -116,6 +120,10 @@ impl XWebViewGalleryProvider {
 
     pub fn captured_post_count(&self) -> usize {
         self.seen_tweet_ids.lock().map(|value| value.len()).unwrap_or(0)
+    }
+
+    pub fn posts_with_images_count(&self) -> usize {
+        self.tweet_ids_with_images.lock().map(|value| value.len()).unwrap_or(0)
     }
 
     pub fn captured_image_count(&self) -> usize {
