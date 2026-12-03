@@ -234,13 +234,16 @@ impl LocalState {
             image.file_name(),
             util::format_byte_count(image.size_bytes)
         );
-        self.loader.request(LoadRequest::Preview {
+        if !self.loader.request(LoadRequest::Preview {
             key,
             source: LoadSource::File(image.full_path),
             max_width: 2560,
             max_height: 1600,
             max_bytes: 512 * 1024 * 1024,
-        });
+        }) {
+            self.preview_key = None;
+            self.preview_error = Some("Image loader is busy. Try selecting the image again.".into());
+        }
     }
 
     pub fn sort_current(&mut self, ctx: &egui::Context, mode_override: Option<SortMode>) {

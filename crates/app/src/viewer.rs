@@ -112,13 +112,15 @@ impl ViewerState {
         self.error = None;
         self.zoom = 1.0;
         self.fit_on_load = true;
-        self.loader.request(LoadRequest::Viewer {
+        if !self.loader.request(LoadRequest::Viewer {
             key: item.key.clone(),
             source: item.source.clone(),
             max_width: 4096,
             max_height: 4096,
             max_bytes: 512 * 1024 * 1024,
-        });
+        }) {
+            self.error = Some("Image loader is busy. Try opening the image again.".into());
+        }
     }
 
     pub fn drain(&mut self, ctx: &egui::Context) {

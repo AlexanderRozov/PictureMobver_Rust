@@ -1,4 +1,4 @@
-use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use crossbeam_channel::{bounded, Receiver, Sender};
 use image::{GenericImageView, RgbaImage};
 use picturemobver_core::gallery::{GallerySourceProvider, ImageSourceProvider};
 use picturemobver_core::models::ImagePreview;
@@ -63,9 +63,9 @@ pub struct ImageLoader {
 
 impl ImageLoader {
     pub fn new(workers: usize) -> Self {
-        // Requests are throttled by the gallery pipeline; an unbounded queue keeps
-        // thumbnail prefetching from ever blocking the UI thread.
-        let (request_tx, request_rx) = unbounded::<LoadRequest>();
+        // Keep queued work bounded. A full queue rejects new prefetch requests
+        // instead of allowing thousands of stale thumbnails to accumulate.
+        let (request_tx, request_rx) = bounded::<LoadRequest>((workers.max(1) * 16).max(32));
         let (result_tx, result_rx) = bounded::<LoadedImage>(256);
         for _ in 0..workers.max(1) {
             let request_rx = request_rx.clone();
@@ -85,8 +85,10 @@ impl ImageLoader {
         }
     }
 
-    pub fn request(&self, request: LoadRequest) {
-        let _ = self.request_tx.send(request);
+    /// Queues work without blocking the UI thread. Returns false when backpressure
+    /// is active so the caller can release its pending marker and retry later.
+    pub fn request(&self, request: LoadRequest) -> bool {
+        self.request_tx.try_send(request).is_ok()
     }
 
     pub fn try_recv(&self) -> Option<LoadedImage> {

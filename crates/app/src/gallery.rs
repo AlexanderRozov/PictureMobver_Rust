@@ -3,7 +3,7 @@ use crate::loaders::{ImageLoader, LoadRequest, LoadSource, LoadedKind};
 use crate::settings::AppSettings;
 use crate::util::{self, LocalGalleryFile};
 use crate::PictureMobverApp;
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use egui::{Color32, RichText};
 use picturemobver_core::gallery::{
     GallerySourceProvider, GallerySourceProviderRegistry,
@@ -27,7 +27,8 @@ const MAX_GELBOORU_CURSOR_WINDOWS: u32 = 100;
 const GALLERY_THUMBNAIL_CACHE_LIMIT: usize = 600;
 /// Decoded thumbnail pixels kept in memory (C# uses a 128 MiB bitmap cache).
 const GALLERY_THUMBNAIL_CACHE_BYTES: usize = 128 * 1024 * 1024;
-const GALLERY_THUMBNAIL_BATCH_SIZE: usize = 80;
+const GALLERY_THUMBNAIL_BATCH_SIZE: usize = 24;
+const GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT: usize = 10_000;
 const GALLERY_THUMBNAIL_IN_FLIGHT_LIMIT: usize = 16;
 const GALLERY_PREVIEW_MAX_ATTEMPTS: u32 = 3;
 
@@ -96,11 +97,12 @@ pub struct GalleryState {
     pub thumb_pending: HashSet<String>,
     pub thumb_errors: HashMap<String, String>,
     /// Thumbnail keys that have already fallen back from preview_url to file_url.
-    pub thumb_file_url_tried: HashSet<String>,
     /// Sequential cursor for the gallery-wide background thumbnail pipeline.
     pub thumb_cursor: usize,
     /// Keys that produced a final thumbnail result (success or failure).
     pub thumb_settled: HashSet<String>,
+    /// Avoid bulk thumbnail traffic for very large result sets.
+    pub thumbnails_suppressed_for_large_result: bool,
     pub preview_loader: ImageLoader,
     pub preview_texture: Option<egui::TextureHandle>,
     pub preview_key: Option<String>,
@@ -188,15 +190,15 @@ impl GalleryState {
             search_status: "Enter a query and press Search.".into(),
             source_stats: BTreeMap::new(),
             pending_sources: 0,
-            thumb_loader: ImageLoader::new(8),
+            thumb_loader: ImageLoader::new(4),
             thumb_textures: HashMap::new(),
             thumb_order: VecDeque::new(),
             thumb_bytes: 0,
             thumb_pending: HashSet::new(),
             thumb_errors: HashMap::new(),
-            thumb_file_url_tried: HashSet::new(),
             thumb_cursor: 0,
             thumb_settled: HashSet::new(),
+            thumbnails_suppressed_for_large_result: false,
             preview_loader: ImageLoader::new(2),
             preview_texture: None,
             preview_key: None,
@@ -403,9 +405,9 @@ impl GalleryState {
         self.thumb_bytes = 0;
         self.thumb_pending.clear();
         self.thumb_errors.clear();
-        self.thumb_file_url_tried.clear();
         self.thumb_cursor = 0;
         self.thumb_settled.clear();
+        self.thumbnails_suppressed_for_large_result = false;
         self.preview_texture = None;
         self.preview_key = None;
         self.preview_error = None;
@@ -424,7 +426,8 @@ impl GalleryState {
         let query = self.build_query();
         let page_size = self.page_size.clamp(12, 200);
         let excluded = self.exclude_tags.clone();
-        let (tx, rx) = unbounded();
+        // Apply backpressure when the UI is busy; never buffer an entire large search in RAM.
+        let (tx, rx) = bounded(GALLERY_SEARCH_PAGE_CONCURRENCY as usize * 4);
         self.search_rx = Some(rx);
 
         std::thread::spawn(move || {
@@ -492,6 +495,20 @@ impl GalleryState {
                     let stat = self.source_stats.entry(source.clone()).or_default();
                     stat.pages += 1;
                     stat.posts += page.posts.len();
+                    let estimated_source_total = page.total_count
+                        .map(|total| stat.posts.saturating_add(total.max(0) as usize))
+                        .or_else(|| page.total_pages.map(|pages| pages.max(0) as usize * self.page_size as usize));
+                    if !self.thumbnails_suppressed_for_large_result
+                        && (estimated_source_total.unwrap_or(0) > GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT
+                            || self.posts.len().saturating_add(page.posts.len()) > GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT)
+                    {
+                        self.thumbnails_suppressed_for_large_result = true;
+                        self.thumb_pending.clear();
+                        self.thumb_cursor = self.posts.len();
+                        self.search_status = format!(
+                            "Large result set (> {GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT:N0}) · thumbnail downloads disabled to reduce I/O"
+                        );
+                    }
                     if let Some(total) = page.total_count {
                         stat.total_count = Some(total);
                         stat.is_total_count_exact = page.is_total_count_exact;
@@ -536,11 +553,19 @@ impl GalleryState {
         if finished {
             self.searching = false;
             self.search_rx = None;
-            self.search_status = format!(
-                "Loaded {} result(s) from {} source(s)",
-                self.posts.len(),
-                self.source_stats.len()
-            );
+            self.search_status = if self.thumbnails_suppressed_for_large_result {
+                format!(
+                    "Loaded {} result(s) from {} source(s) · thumbnails disabled for large gallery",
+                    self.posts.len(),
+                    self.source_stats.len()
+                )
+            } else {
+                format!(
+                    "Loaded {} result(s) from {} source(s)",
+                    self.posts.len(),
+                    self.source_stats.len()
+                )
+            };
         }
     }
 
@@ -581,32 +606,6 @@ impl GalleryState {
                 }
                 LoadedKind::Error(error) => {
                     let key = loaded.key;
-                    let fallback = self
-                        .posts
-                        .iter()
-                        .find(|post| format!("{}:{}", post.source_id, post.id) == key)
-                        .filter(|_| !self.thumb_file_url_tried.contains(&key))
-                        .filter(|post| {
-                            !post.file_url.trim().is_empty()
-                                && post.file_url != post.preview_url
-                                && !post.file_extension.eq_ignore_ascii_case(".html")
-                        })
-                        .cloned();
-                    if let Some(post) = fallback {
-                        self.thumb_file_url_tried.insert(key.clone());
-                        self.thumb_errors.remove(&key);
-                        if let Some(provider) = self.provider_for(&post.source_id) {
-                            self.thumb_pending.insert(key.clone());
-                            self.thumb_loader.request(LoadRequest::Preview {
-                                key,
-                                source: LoadSource::Remote(provider, post.file_url.clone()),
-                                max_width: 320,
-                                max_height: 320,
-                                max_bytes: 4 * 1024 * 1024,
-                            });
-                            continue;
-                        }
-                    }
                     self.thumb_errors.insert(key.clone(), error);
                     self.thumb_settled.insert(key);
                 }
@@ -620,7 +619,8 @@ impl GalleryState {
     /// items are requested immediately by `ensure_thumbnail`, so they jump ahead
     /// of this sequential background cursor.
     fn schedule_thumbnail_prefetch(&mut self) {
-        if self.posts.is_empty()
+        if self.thumbnails_suppressed_for_large_result
+            || self.posts.is_empty()
             || self.thumb_pending.len() >= GALLERY_THUMBNAIL_IN_FLIGHT_LIMIT
         {
             return;
@@ -792,13 +792,15 @@ impl GalleryState {
             }
             LoadSource::Remote(provider, url)
         };
-        self.preview_loader.request(LoadRequest::Viewer {
+        if !self.preview_loader.request(LoadRequest::Viewer {
             key,
             source,
             max_width: 1400,
             max_height: 1400,
             max_bytes: 32 * 1024 * 1024,
-        });
+        }) {
+            self.preview_error = Some("Image loader is busy. Try selecting the image again.".into());
+        }
     }
 
     pub fn ensure_thumbnail(&mut self, post: &GalleryPost) {
@@ -821,27 +823,27 @@ impl GalleryState {
             self.thumb_settled.insert(key);
             return false;
         };
-        let use_file_url = self.thumb_file_url_tried.contains(&key);
-        let url = if use_file_url {
-            post.file_url.clone()
-        } else if !post.preview_url.trim().is_empty() {
-            post.preview_url.clone()
-        } else {
-            post.file_url.clone()
-        };
+        if self.thumbnails_suppressed_for_large_result {
+            return false;
+        }
+        let url = post.preview_url.clone();
         if url.trim().is_empty() {
             self.thumb_errors.insert(key.clone(), "No preview URL".into());
             self.thumb_settled.insert(key);
             return false;
         }
         self.thumb_pending.insert(key.clone());
-        self.thumb_loader.request(LoadRequest::Preview {
-            key,
+        let queued = self.thumb_loader.request(LoadRequest::Preview {
+            key: key.clone(),
             source: LoadSource::Remote(provider, url),
             max_width: 320,
             max_height: 320,
             max_bytes: 4 * 1024 * 1024,
         });
+        if !queued {
+            self.thumb_pending.remove(&key);
+            return false;
+        }
         true
     }
 
