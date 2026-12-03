@@ -500,11 +500,19 @@ impl GalleryState {
         if finished {
             self.searching = false;
             self.search_rx = None;
-            self.search_status = format!(
-                "Loaded {} result(s) from {} source(s)",
-                self.posts.len(),
-                self.source_stats.len()
-            );
+            self.search_status = if self.thumbnails_suppressed_for_large_result {
+                format!(
+                    "Loaded {} result(s) from {} source(s) · thumbnails disabled for large gallery",
+                    self.posts.len(),
+                    self.source_stats.len()
+                )
+            } else {
+                format!(
+                    "Loaded {} result(s) from {} source(s)",
+                    self.posts.len(),
+                    self.source_stats.len()
+                )
+            };
         }
     }
 
