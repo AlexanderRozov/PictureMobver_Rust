@@ -446,12 +446,14 @@ const X_CAPTURE_SCRIPT: &str = r#"
       const userText = article.querySelector('[data-testid="User-Name"]')?.innerText || '';
       const author = userText.match(/@[A-Za-z0-9_]+/)?.[0] || '';
       const text = article.querySelector('[data-testid="tweetText"]')?.innerText || '';
-      const mediaNodes = Array.from(article.querySelectorAll('[data-testid="tweetPhoto"]'))
-        .filter(node => node.closest('article') === article);
-      const mediaUrls = mediaNodes.flatMap(node => Array.from(node.querySelectorAll('img')))
-        .map(image => image.currentSrc || image.src)
+      // X changes its internal test IDs frequently. Scan all images owned by this
+      // article instead of relying exclusively on [data-testid="tweetPhoto"].
+      const mediaUrls = Array.from(article.querySelectorAll('img'))
+        .filter(image => image.closest('article') === article)
+        .flatMap(image => [image.currentSrc, image.src, image.getAttribute('srcset') || ''])
+        .flatMap(value => value.split(',').map(part => part.trim().split(/\\s+/)[0]))
         .filter(url => url && /^https:\/\/pbs\.twimg\.com\/media\//i.test(url));
-      if (mediaNodes.length > 0 && mediaUrls.length < mediaNodes.length) continue;
+      const uniqueMediaUrls = Array.from(new Set(mediaUrls));
       seen.add(match[1]);
       captured.push({
         tweetId: match[1],
@@ -459,7 +461,7 @@ const X_CAPTURE_SCRIPT: &str = r#"
         author,
         text,
         isQuoted,
-        mediaUrls: Array.from(new Set(mediaUrls))
+        mediaUrls: uniqueMediaUrls
       });
     }
     return captured;
