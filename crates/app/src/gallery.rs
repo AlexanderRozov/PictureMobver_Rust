@@ -97,7 +97,6 @@ pub struct GalleryState {
     pub thumb_pending: HashSet<String>,
     pub thumb_errors: HashMap<String, String>,
     /// Thumbnail keys that have already fallen back from preview_url to file_url.
-    pub thumb_file_url_tried: HashSet<String>,
     /// Sequential cursor for the gallery-wide background thumbnail pipeline.
     pub thumb_cursor: usize,
     /// Keys that produced a final thumbnail result (success or failure).
@@ -195,7 +194,6 @@ impl GalleryState {
             thumb_bytes: 0,
             thumb_pending: HashSet::new(),
             thumb_errors: HashMap::new(),
-            thumb_file_url_tried: HashSet::new(),
             thumb_cursor: 0,
             thumb_settled: HashSet::new(),
             thumbnails_suppressed_for_large_result: false,
@@ -377,7 +375,6 @@ impl GalleryState {
         self.thumb_bytes = 0;
         self.thumb_pending.clear();
         self.thumb_errors.clear();
-        self.thumb_file_url_tried.clear();
         self.thumb_cursor = 0;
         self.thumb_settled.clear();
         self.thumbnails_suppressed_for_large_result = false;
@@ -765,7 +762,6 @@ impl GalleryState {
             self.thumb_settled.insert(key);
             return false;
         };
-        let use_file_url = self.thumb_file_url_tried.contains(&key);
         if self.thumbnails_suppressed_for_large_result {
             return false;
         }
