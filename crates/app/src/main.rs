@@ -1,8 +1,8 @@
 ﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod compressor;
 mod download_all;
 mod downloads;
-mod compressor;
 mod duplicates;
 mod gallery;
 mod loaders;
@@ -12,14 +12,14 @@ mod settings;
 mod util;
 mod viewer;
 
+use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use picturemobver_core::gallery::GallerySourceProvider;
 use picturemobver_infrastructure::sources::XWebViewGalleryProvider;
-use crossbeam_channel::{Receiver, Sender};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
-use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -73,7 +73,8 @@ impl PictureMobverApp {
 
         let mut providers =
             picturemobver_infrastructure::sources::default_gallery_providers().unwrap_or_default();
-        let x_provider = Arc::new(XWebViewGalleryProvider::new().expect("X provider initialization failed"));
+        let x_provider =
+            Arc::new(XWebViewGalleryProvider::new().expect("X provider initialization failed"));
         providers.push(x_provider.clone());
         let (x_capture_tx, x_capture_rx) = crossbeam_channel::unbounded();
         log_startup("app: providers ready");
@@ -83,11 +84,7 @@ impl PictureMobverApp {
             settings.selected_sources.iter().cloned().collect()
         };
         log_startup("app: building gallery state");
-        let gallery = gallery::GalleryState::new(
-            providers,
-            selected_sources,
-            &settings,
-        );
+        let gallery = gallery::GalleryState::new(providers, selected_sources, &settings);
         log_startup("app: gallery state ready");
         let local = local::LocalState::new(&settings);
         log_startup("app: local state ready");
@@ -137,28 +134,48 @@ impl PictureMobverApp {
         while let Ok(payload) = self.x_capture_rx.try_recv() {
             log_x_diagnostic(&format!("IPC_RECEIVED chars={}", payload.len()));
             let envelope = serde_json::from_str::<Value>(&payload).ok();
-            if envelope.as_ref()
+            if envelope
+                .as_ref()
                 .and_then(|value| value.get("type"))
-                .and_then(Value::as_str) == Some("collector-finished")
+                .and_then(Value::as_str)
+                == Some("collector-finished")
             {
                 log_x_diagnostic("COLLECTOR_FINISHED");
                 self.x_scanning = false;
-                self.x_browser_status = "Reached the end of the currently available X timeline.".into();
+                self.x_browser_status =
+                    "Reached the end of the currently available X timeline.".into();
                 continue;
             }
 
-            match self.x_provider.publish_capture(&payload, self.x_include_quoted) {
+            match self
+                .x_provider
+                .publish_capture(&payload, self.x_include_quoted)
+            {
                 Ok(added) => {
-                    log_x_diagnostic(&format!("POSTS_PUBLISHED new_images={} posts={} images={} include_quoted={}", added, self.x_provider.captured_post_count(), self.x_provider.captured_image_count(), self.x_include_quoted));
+                    log_x_diagnostic(&format!(
+                        "POSTS_PUBLISHED new_images={} posts={} images={} include_quoted={}",
+                        added,
+                        self.x_provider.captured_post_count(),
+                        self.x_provider.captured_image_count(),
+                        self.x_include_quoted
+                    ));
                     if let Some(destination) = self.gallery.destination.clone() {
                         match self.x_provider.drain_pending_downloads() {
                             Ok(posts) if !posts.is_empty() => {
-                                log_x_diagnostic(&format!("PENDING_DRAINED images={} destination={}", posts.len(), destination.display()));
+                                log_x_diagnostic(&format!(
+                                    "PENDING_DRAINED images={} destination={}",
+                                    posts.len(),
+                                    destination.display()
+                                ));
                                 self.x_batch_post_ids = posts.iter().map(|post| post.id).collect();
                                 self.x_batch_waiting = true;
                                 match self.gallery.queue.enqueue(&posts, &destination) {
                                     Ok(queued) => {
-                                        log_x_diagnostic(&format!("QUEUE_ENQUEUE_DONE queued={} batch_items={}", queued, posts.len()));
+                                        log_x_diagnostic(&format!(
+                                            "QUEUE_ENQUEUE_DONE queued={} batch_items={}",
+                                            queued,
+                                            posts.len()
+                                        ));
                                         self.start_x_download_workers();
                                         self.x_browser_status = format!(
                                             "Batch captured · {} new images · {} added to queue · downloading before next batch.",
@@ -172,13 +189,16 @@ impl PictureMobverApp {
                                         self.x_browser_status = format!("X queue error: {error}");
                                         #[cfg(windows)]
                                         if let Some(webview) = &self.x_webview {
-                                            let _ = webview.evaluate_script("window.__pictureMobverStop?.();");
+                                            let _ = webview
+                                                .evaluate_script("window.__pictureMobverStop?.();");
                                         }
                                     }
                                 }
                             }
                             Ok(_) => {
-                                log_x_diagnostic("PENDING_DRAINED images=0; no download batch required");
+                                log_x_diagnostic(
+                                    "PENDING_DRAINED images=0; no download batch required",
+                                );
                                 self.x_browser_status = format!(
                                     "Batch processed · {added} new images · no downloads required."
                                 );
@@ -190,8 +210,11 @@ impl PictureMobverApp {
                             }
                         }
                     } else {
-                        log_x_diagnostic("DESTINATION_MISSING; capture received but download cannot start");
-                        self.x_browser_status = "Choose a download folder before starting X collection.".into();
+                        log_x_diagnostic(
+                            "DESTINATION_MISSING; capture received but download cannot start",
+                        );
+                        self.x_browser_status =
+                            "Choose a download folder before starting X collection.".into();
                         self.x_scanning = false;
                     }
                 }
@@ -207,8 +230,12 @@ impl PictureMobverApp {
             let batch_ids: Vec<i64> = self.x_batch_post_ids.iter().copied().collect();
             let finished = self.gallery.queue.are_items_terminal("x", &batch_ids);
             if finished {
-                let (pending, downloading, completed, failed, unavailable) = self.gallery.queue.status_counts_for_source("x");
-                log_x_diagnostic(&format!("BATCH_TERMINAL pending={} downloading={} completed={} failed={} unavailable={}", pending, downloading, completed, failed, unavailable));
+                let (pending, downloading, completed, failed, unavailable) =
+                    self.gallery.queue.status_counts_for_source("x");
+                log_x_diagnostic(&format!(
+                    "BATCH_TERMINAL pending={} downloading={} completed={} failed={} unavailable={}",
+                    pending, downloading, completed, failed, unavailable
+                ));
                 self.x_batch_waiting = false;
                 self.x_batch_post_ids.clear();
                 self.continue_x_batch();
@@ -234,12 +261,14 @@ impl PictureMobverApp {
             let provider: Arc<dyn GallerySourceProvider> = self.x_provider.clone();
             let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
             log_x_diagnostic("WORKER_STARTED mode=additional_x_worker");
-            std::thread::spawn(move || {
-                match queue.process_pending(provider, None, cancelled) {
+            std::thread::spawn(
+                move || match queue.process_pending(provider, None, cancelled) {
                     Ok(_) => log_x_diagnostic("WORKER_FINISHED mode=additional_x_worker"),
-                    Err(error) => log_x_diagnostic(&format!("WORKER_FAILED mode=additional_x_worker error={error}")),
-                }
-            });
+                    Err(error) => log_x_diagnostic(&format!(
+                        "WORKER_FAILED mode=additional_x_worker error={error}"
+                    )),
+                },
+            );
         } else {
             log_x_diagnostic("WORKER_START_REQUEST mode=downloads_state");
             self.downloads.start(&self.gallery.providers);
@@ -307,17 +336,20 @@ impl PictureMobverApp {
             }
             ui.checkbox(&mut self.x_include_quoted, "Include quoted posts");
             ui.label("Scroll interval");
-            ui.add(egui::Slider::new(&mut self.x_scroll_interval, 0.5..=5.0).suffix(" s"));
+            ui.add(egui::Slider::new(&mut self.x_scroll_interval, 0.05..=5.0).suffix(" s"));
             ui.label("Batch: 10 posts");
         });
         ui.label(format!(
             "Destination: {}",
-            self.gallery.destination.as_ref()
+            self.gallery
+                .destination
+                .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|| "not selected".into())
         ));
         ui.label(&self.x_browser_status);
-        let (pending, downloading, completed, failed, unavailable) = self.gallery.queue.status_counts_for_source("x");
+        let (pending, downloading, completed, failed, unavailable) =
+            self.gallery.queue.status_counts_for_source("x");
         ui.label(format!(
             "Posts discovered: {} · Posts with images: {} · Images found: {} · Queue: {} total · {} pending · {} downloading · {} downloaded · {} failed · {} unavailable",
             self.x_provider.captured_post_count(),
@@ -340,21 +372,28 @@ impl PictureMobverApp {
 
     #[cfg(windows)]
     fn ensure_x_webview(&mut self, ctx: &egui::Context, frame: &eframe::Frame, bounds: egui::Rect) {
-        use wry::dpi::{LogicalPosition, LogicalSize};
         use wry::WebViewBuilderExtWindows;
+        use wry::dpi::{LogicalPosition, LogicalSize};
 
         let webview_bounds = wry::Rect {
             position: LogicalPosition::new(bounds.min.x as f64, bounds.min.y as f64).into(),
-            size: LogicalSize::new(bounds.width().max(1.0) as f64, bounds.height().max(1.0) as f64).into(),
+            size: LogicalSize::new(
+                bounds.width().max(1.0) as f64,
+                bounds.height().max(1.0) as f64,
+            )
+            .into(),
         };
 
         if self.x_webview.is_none() {
-            let profile_path = picturemobver_infrastructure::ensure_app_data_directory().join("XWebView2");
+            let profile_path =
+                picturemobver_infrastructure::ensure_app_data_directory().join("XWebView2");
             self.x_web_context = Some(wry::WebContext::new(Some(profile_path)));
             let sender = self.x_capture_tx.clone();
             let repaint_context = ctx.clone();
             let builder = wry::WebViewBuilder::new_with_web_context(
-                self.x_web_context.as_mut().expect("X WebView context must exist"),
+                self.x_web_context
+                    .as_mut()
+                    .expect("X WebView context must exist"),
             )
             .with_url("https://x.com/home")
             .with_initialization_script(X_CAPTURE_SCRIPT)
@@ -370,7 +409,8 @@ impl PictureMobverApp {
             match builder.build_as_child(frame) {
                 Ok(webview) => {
                     self.x_webview = Some(webview);
-                    self.x_browser_status = "X loaded. Sign in, scroll the feed, then capture visible posts.".into();
+                    self.x_browser_status =
+                        "X loaded. Sign in, scroll the feed, then capture visible posts.".into();
                 }
                 Err(error) => {
                     self.x_browser_status = format!("Could not initialize WebView2: {error}");
@@ -558,7 +598,11 @@ impl eframe::App for PictureMobverApp {
         }
 
         egui::TopBottomPanel::top("main_tabs")
-            .frame(egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(8.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::WHITE)
+                    .inner_margin(8.0),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(
@@ -598,7 +642,11 @@ impl eframe::App for PictureMobverApp {
             });
 
         egui::TopBottomPanel::bottom("status_bar")
-            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(255, 255, 255)).inner_margin(8.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(255, 255, 255))
+                    .inner_margin(8.0),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -617,7 +665,11 @@ impl eframe::App for PictureMobverApp {
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(255, 255, 255)).inner_margin(8.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(255, 255, 255))
+                    .inner_margin(8.0),
+            )
             .show(ctx, |ui| match self.tab {
                 Tab::Local => self.local_ui(ctx, ui),
                 Tab::Gallery => self.gallery_ui(ctx, ui),
@@ -659,8 +711,21 @@ fn x_diagnostic_log_path() -> std::path::PathBuf {
 
 fn log_x_diagnostic(message: &str) {
     let path = x_diagnostic_log_path();
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{} [thread={:?}] {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|value| value.as_millis()).unwrap_or_default(), std::thread::current().id(), message);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(
+            file,
+            "{} [thread={:?}] {}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_millis())
+                .unwrap_or_default(),
+            std::thread::current().id(),
+            message
+        );
     }
 }
 
