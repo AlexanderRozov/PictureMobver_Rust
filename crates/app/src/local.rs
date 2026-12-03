@@ -475,7 +475,11 @@ impl PictureMobverApp {
                 });
                 ui.add_space(4.0);
                 let mut duplicate_markers: HashMap<PathBuf, (String, Color32, DuplicateGroupKind, usize)> = HashMap::new();
+                let mut scanned_paths = std::collections::HashSet::new();
                 if let Some(result) = self.duplicates.result.as_ref() {
+                    for file in &result.files {
+                        scanned_paths.insert(file.full_path.clone());
+                    }
                     for (group_index, group) in result.exact_groups.iter().enumerate() {
                         let label = format!("EXACT · {} copies · recoverable {}", group.files.len(), util::format_byte_count(group.wasted_bytes()));
                         for file in &group.files {
@@ -507,6 +511,8 @@ impl PictureMobverApp {
                                     if ui.small_button("Review").on_hover_text("Review every file in this duplicate group").clicked() {
                                         review_request = Some((*kind, *group_index));
                                     }
+                                } else if scanned_paths.contains(&image.full_path) {
+                                    ui.colored_label(Color32::from_rgb(40, 135, 75), "UNIQUE");
                                 }
                                 response
                             }).inner;
