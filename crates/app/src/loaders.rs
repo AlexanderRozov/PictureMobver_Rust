@@ -65,7 +65,7 @@ impl ImageLoader {
     pub fn new(workers: usize) -> Self {
         // Keep queued work bounded. A full queue rejects new prefetch requests
         // instead of allowing thousands of stale thumbnails to accumulate.
-        let (request_tx, request_rx) = bounded::<LoadRequest>((workers.max(1) * 4).max(8));
+        let (request_tx, request_rx) = bounded::<LoadRequest>((workers.max(1) * 16).max(32));
         let (result_tx, result_rx) = bounded::<LoadedImage>(256);
         for _ in 0..workers.max(1) {
             let request_rx = request_rx.clone();
