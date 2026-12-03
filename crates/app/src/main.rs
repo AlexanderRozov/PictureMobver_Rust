@@ -18,6 +18,7 @@ use picturemobver_infrastructure::sources::XWebViewGalleryProvider;
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::HashSet;
 use std::sync::Arc;
+use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -48,6 +49,8 @@ pub struct PictureMobverApp {
     x_include_quoted: bool,
     x_scroll_interval: f32,
     x_scanning: bool,
+    x_batch_waiting: bool,
+    x_batch_post_ids: HashSet<i64>,
     #[cfg(windows)]
     x_web_context: Option<wry::WebContext>,
     #[cfg(windows)]
@@ -114,6 +117,8 @@ impl PictureMobverApp {
             x_include_quoted: false,
             x_scroll_interval: 1.5,
             x_scanning: false,
+            x_batch_waiting: false,
+            x_batch_post_ids: HashSet::new(),
             #[cfg(windows)]
             x_web_context: None,
             #[cfg(windows)]
@@ -126,46 +131,111 @@ impl PictureMobverApp {
     }
 
     fn drain_x_capture(&mut self) {
+        self.downloads.drain_events();
+
         while let Ok(payload) = self.x_capture_rx.try_recv() {
+            let envelope = serde_json::from_str::<Value>(&payload).ok();
+            if envelope.as_ref()
+                .and_then(|value| value.get("type"))
+                .and_then(Value::as_str) == Some("collector-finished")
+            {
+                self.x_scanning = false;
+                self.x_browser_status = "Reached the end of the currently available X timeline.".into();
+                continue;
+            }
+
             match self.x_provider.publish_capture(&payload, self.x_include_quoted) {
                 Ok(added) => {
-                    let mut queued = 0usize;
                     if let Some(destination) = self.gallery.destination.clone() {
                         match self.x_provider.drain_pending_downloads() {
-                            Ok(posts) => match self.gallery.queue.enqueue(&posts, &destination) {
-                                Ok(count) => queued = count,
-                                Err(error) => self.x_browser_status = format!("X queue error: {error}"),
-                            },
-                            Err(error) => self.x_browser_status = format!("X capture queue error: {error}"),
+                            Ok(posts) if !posts.is_empty() => {
+                                self.x_batch_post_ids = posts.iter().map(|post| post.id).collect();
+                                self.x_batch_waiting = true;
+                                match self.gallery.queue.enqueue(&posts, &destination) {
+                                    Ok(queued) => {
+                                        self.downloads.start(&self.gallery.providers);
+                                        self.x_browser_status = format!(
+                                            "Batch captured · {} new images · {} added to queue · downloading before next batch.",
+                                            added, queued
+                                        );
+                                    }
+                                    Err(error) => {
+                                        self.x_batch_waiting = false;
+                                        self.x_batch_post_ids.clear();
+                                        self.x_scanning = false;
+                                        self.x_browser_status = format!("X queue error: {error}");
+                                        #[cfg(windows)]
+                                        if let Some(webview) = &self.x_webview {
+                                            let _ = webview.evaluate_script("window.__pictureMobverStop?.();");
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(_) => {
+                                self.x_browser_status = format!(
+                                    "Batch processed · {added} new images · no downloads required."
+                                );
+                                self.continue_x_batch();
+                            }
+                            Err(error) => {
+                                self.x_scanning = false;
+                                self.x_browser_status = format!("X capture queue error: {error}");
+                            }
                         }
-                    }
-                    self.x_browser_status = if self.gallery.destination.is_none() {
-                        format!("{} posts · {} images found. Select a download folder in Gallery Browser to enqueue media.", self.x_provider.captured_post_count(), self.x_provider.captured_image_count())
                     } else {
-                        format!("{} posts · {} images found · {queued} newly queued · queue pending {}.", self.x_provider.captured_post_count(), self.x_provider.captured_image_count(), self.gallery.queue.pending_count())
-                    };
-                    if added == 0 && self.x_provider.captured_image_count() == 0 {
-                        self.x_browser_status = "No post images detected yet. The collector will keep scrolling and retry on the next step.".into();
+                        self.x_browser_status = "Choose a download folder before starting X collection.".into();
+                        self.x_scanning = false;
                     }
                 }
-                Err(error) => self.x_browser_status = format!("X capture failed: {error}"),
+                Err(error) => {
+                    self.x_scanning = false;
+                    self.x_browser_status = format!("X capture failed: {error}");
+                }
             }
         }
-        if self.gallery.destination.is_some() {
-            if let Ok(posts) = self.x_provider.drain_pending_downloads() {
-                if !posts.is_empty() {
-                    if let Some(destination) = self.gallery.destination.clone() {
-                        match self.gallery.queue.enqueue(&posts, &destination) {
-                            Ok(count) => self.x_browser_status = format!("Queued {count} additional X image(s)."),
-                            Err(error) => self.x_browser_status = format!("X queue error: {error}"),
-                        }
-                    }
-                }
+
+        if self.x_batch_waiting {
+            let items = self.gallery.queue.items();
+            let finished = self.x_batch_post_ids.iter().all(|post_id| {
+                items.iter()
+                    .find(|item| item.source_id.eq_ignore_ascii_case("x") && item.post_id == *post_id)
+                    .is_some_and(|item| matches!(
+                        item.status,
+                        picturemobver_infrastructure::downloads::GalleryDownloadStatus::Completed
+                            | picturemobver_infrastructure::downloads::GalleryDownloadStatus::Failed
+                            | picturemobver_infrastructure::downloads::GalleryDownloadStatus::Unavailable
+                    ))
+            });
+            if finished {
+                self.x_batch_waiting = false;
+                self.x_batch_post_ids.clear();
+                self.continue_x_batch();
             }
+        }
+    }
+
+    fn continue_x_batch(&mut self) {
+        if !self.x_scanning {
+            return;
+        }
+        #[cfg(windows)]
+        if let Some(webview) = &self.x_webview {
+            let _ = webview.evaluate_script("window.__pictureMobverContinue?.();");
         }
     }
     fn x_browser_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, frame: &eframe::Frame) {
         ui.horizontal_wrapped(|ui| {
+            if ui.button("Choose download folder").clicked() {
+                if let Some(path) = util::pick_folder("Choose X download folder") {
+                    self.gallery.set_destination(path);
+                    self.save_settings();
+                }
+            }
+            if ui.button("Open destination").clicked() {
+                if let Some(path) = &self.gallery.destination {
+                    util::open_in_file_manager(path);
+                }
+            }
             if ui.button("Capture visible posts").clicked() {
                 #[cfg(windows)]
                 if let Some(webview) = &self.x_webview {
@@ -173,15 +243,19 @@ impl PictureMobverApp {
                     self.x_browser_status = "Scanning currently loaded posts…".into();
                 }
             }
-            if ui.button(if self.x_scanning { "Stop scrolling" } else { "Start automatic collection" }).clicked() {
+            if ui.button(if self.x_scanning { "Stop collection" } else { "Start automatic collection" }).clicked() {
                 #[cfg(windows)]
                 if let Some(webview) = &self.x_webview {
                     if self.x_scanning {
                         let _ = webview.evaluate_script("window.__pictureMobverStop?.();");
                         self.x_scanning = false;
+                    } else if self.gallery.destination.as_ref().is_none_or(|path| !path.is_dir()) {
+                        self.x_browser_status = "Choose a valid download folder before starting collection.".into();
                     } else {
                         let interval = (self.x_scroll_interval * 1000.0).round().clamp(500.0, 5000.0) as u64;
-                        let _ = webview.evaluate_script(&format!("window.__pictureMobverStart?.({interval});"));
+                        self.x_batch_waiting = false;
+                        self.x_batch_post_ids.clear();
+                        let _ = webview.evaluate_script(&format!("window.__pictureMobverStart?.({interval}, 10);"));
                         self.x_scanning = true;
                     }
                 }
@@ -189,7 +263,14 @@ impl PictureMobverApp {
             ui.checkbox(&mut self.x_include_quoted, "Include quoted posts");
             ui.label("Scroll interval");
             ui.add(egui::Slider::new(&mut self.x_scroll_interval, 0.5..=5.0).suffix(" s"));
+            ui.label("Batch: 10 posts");
         });
+        ui.label(format!(
+            "Destination: {}",
+            self.gallery.destination.as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "not selected".into())
+        ));
         ui.label(&self.x_browser_status);
         let (pending, downloading, completed, failed, unavailable) = self.gallery.queue.status_counts_for_source("x");
         ui.label(format!(
@@ -297,8 +378,18 @@ impl PictureMobverApp {
 
 const X_CAPTURE_SCRIPT: &str = r#"
 (() => {
-  const scan = () => {
-    const seen = window.__pictureMobverSeenPosts || (window.__pictureMobverSeenPosts = new Set());
+  const seen = window.__pictureMobverSeenPosts || (window.__pictureMobverSeenPosts = new Set());
+  let pending = [];
+  let timer = null;
+  let intervalMs = 1500;
+  let batchSize = 10;
+  let waiting = false;
+  let stopped = true;
+  let finished = false;
+  let finishSent = false;
+  let idleAtBottom = 0;
+
+  const extractVisible = () => {
     const captured = [];
     for (const article of document.querySelectorAll('article')) {
       const anchors = Array.from(article.querySelectorAll('a[href*="/status/"]'))
@@ -324,20 +415,78 @@ const X_CAPTURE_SCRIPT: &str = r#"
         mediaUrls: Array.from(new Set(mediaUrls))
       });
     }
-    if (captured.length) window.ipc.postMessage(JSON.stringify(captured));
+    return captured;
   };
-  window.__pictureMobverScan = scan;
-  window.__pictureMobverStart = (interval) => {
+
+  const send = value => window.ipc.postMessage(JSON.stringify(value));
+  const notifyFinished = () => {
+    if (finishSent) return;
+    finishSent = true;
+    send({ type: 'collector-finished' });
+  };
+  const flush = () => {
+    if (waiting || pending.length === 0) return false;
+    const batch = pending.splice(0, batchSize);
+    waiting = true;
+    send(batch);
+    return true;
+  };
+  const scan = () => {
+    const captured = extractVisible();
+    pending.push(...captured);
+    return captured.length;
+  };
+  const step = () => {
+    if (stopped || waiting || finished) return;
+    const added = scan();
+    if (pending.length >= batchSize) {
+      flush();
+      return;
+    }
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 8;
+    idleAtBottom = atBottom && added === 0 ? idleAtBottom + 1 : 0;
+    if (idleAtBottom >= 8) {
+      finished = true;
+      if (!flush()) notifyFinished();
+      return;
+    }
+    window.scrollBy(0, Math.round(window.innerHeight * 0.65));
+    timer = setTimeout(step, intervalMs);
+  };
+
+  window.__pictureMobverScan = () => {
+    const captured = extractVisible();
+    if (captured.length) send(captured);
+  };
+  window.__pictureMobverContinue = () => {
+    if (stopped || !waiting) return;
+    waiting = false;
+    if (pending.length >= batchSize || (finished && pending.length > 0)) {
+      flush();
+      return;
+    }
+    if (finished) {
+      notifyFinished();
+      return;
+    }
+    step();
+  };
+  window.__pictureMobverStart = (interval, size) => {
     window.__pictureMobverStop?.();
-    scan();
-    window.__pictureMobverTimer = setInterval(() => {
-      scan();
-      window.scrollBy(0, Math.round(window.innerHeight * 0.65));
-    }, interval);
+    pending = [];
+    intervalMs = Math.max(500, Math.min(5000, Number(interval) || 1500));
+    batchSize = Math.max(1, Math.min(100, Number(size) || 10));
+    waiting = false;
+    stopped = false;
+    finished = false;
+    finishSent = false;
+    idleAtBottom = 0;
+    step();
   };
   window.__pictureMobverStop = () => {
-    if (window.__pictureMobverTimer) clearInterval(window.__pictureMobverTimer);
-    window.__pictureMobverTimer = null;
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    timer = null;
   };
 })();
 "#;
