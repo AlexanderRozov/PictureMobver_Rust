@@ -228,6 +228,7 @@ impl PictureMobverApp {
                 self.x_web_context.as_mut().expect("X WebView context must exist"),
             )
             .with_url("https://x.com/home")
+            .with_initialization_script(X_CAPTURE_SCRIPT)
             .with_bounds(webview_bounds)
             .with_devtools(true)
             .with_browser_accelerator_keys(true)
