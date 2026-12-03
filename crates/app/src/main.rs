@@ -223,7 +223,7 @@ impl eframe::App for PictureMobverApp {
             || self.retouch.saving
             || self.compressor.running
         {
-            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
