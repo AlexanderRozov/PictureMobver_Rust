@@ -254,7 +254,8 @@ fn normalize_media_url(raw: &str) -> Option<(String, String, String, String)> {
     let file_url = url.to_string();
     url.query_pairs_mut()
         .clear()
-        .append_pair("name", "small");
+        .extend_pairs(retained_query.iter().map(|(key, value)| (key.as_str(), value.as_str())));
+    url.query_pairs_mut().append_pair("name", "small");
     let preview_url = url.to_string();
 
     Some((preview_url, file_url, extension, media_key))
