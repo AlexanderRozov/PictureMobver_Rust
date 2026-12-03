@@ -815,7 +815,7 @@ impl GalleryState {
         let pending: Vec<GalleryPost> = eligible
             .iter()
             .filter(|post| self.local_file_for(post).is_none())
-            .map(|post| (*post).clone())
+            .map(|post| (**post).clone())
             .collect();
         match self.queue.enqueue(&pending, &destination) {
             Ok(count) => {
