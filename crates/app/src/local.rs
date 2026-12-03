@@ -241,6 +241,7 @@ impl LocalState {
             max_height: 1600,
             max_bytes: 512 * 1024 * 1024,
         }) {
+            self.preview_key = None;
             self.preview_error = Some("Image loader is busy. Try selecting the image again.".into());
         }
     }
