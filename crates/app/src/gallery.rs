@@ -116,6 +116,9 @@ pub struct GalleryState {
     /// True while a Download all session can be resumed (paused, not stopped).
     pub download_session_active: bool,
     pub download_lanes: usize,
+    pub download_extensions: Vec<String>,
+    pub ignored_extensions: Vec<String>,
+    pub extension_input: String,
     pub download_start_page: u32,
     pub download_image_limit: u32,
     pub download_page_limit: u32,
@@ -206,6 +209,9 @@ impl GalleryState {
             download_running: false,
             download_session_active: settings.download_session_active,
             download_lanes: settings.download_lanes.clamp(1, 4),
+            download_extensions: settings.download_extensions.clone(),
+            ignored_extensions: settings.ignored_extensions.clone(),
+            extension_input: String::new(),
             download_start_page: settings.download_start_page.max(1),
             download_image_limit: settings.download_image_limit,
             download_page_limit: settings.download_page_limit,
@@ -787,24 +793,34 @@ impl GalleryState {
         true
     }
 
+    fn extension_allowed(&self, post: &GalleryPost) -> bool {
+        let extension = normalize_extension(&post.file_extension);
+        if extension.is_empty() || self.ignored_extensions.iter().any(|value| normalize_extension(value) == extension) {
+            return false;
+        }
+        self.download_extensions.iter().any(|value| normalize_extension(value) == extension)
+    }
+
     pub fn enqueue(&mut self, posts: &[GalleryPost]) -> usize {
         let Some(destination) = self.destination.clone() else {
             self.queue_status = "Choose a gallery destination folder first.".into();
             return 0;
         };
-        let already_local = posts
+        let ignored = posts.iter().filter(|post| !self.extension_allowed(post)).count();
+        let eligible: Vec<&GalleryPost> = posts.iter().filter(|post| self.extension_allowed(post)).collect();
+        let already_local = eligible
             .iter()
             .filter(|post| self.local_file_for(post).is_some())
             .count();
-        let pending: Vec<GalleryPost> = posts
+        let pending: Vec<GalleryPost> = eligible
             .iter()
             .filter(|post| self.local_file_for(post).is_none())
-            .cloned()
+            .map(|post| (*post).clone())
             .collect();
         match self.queue.enqueue(&pending, &destination) {
             Ok(count) => {
                 self.queue_status = format!(
-                    "Queued {count} post(s) · skipped {already_local} already downloaded locally."
+                    "Queued {count} post(s) · {already_local} already local · {ignored} ignored by extension filter."
                 );
                 self.queue_items = self.queue.items();
                 count
@@ -881,6 +897,8 @@ impl GalleryState {
             self.download_lanes,
             destination,
             existing,
+            self.download_extensions.clone(),
+            self.ignored_extensions.clone(),
         );
         self.download_session_active = true;
     }
@@ -898,6 +916,13 @@ impl GalleryState {
         }
         self.queue_items = self.queue.items();
     }
+}
+
+fn normalize_extension(value: &str) -> String {
+    let value = value.trim().to_ascii_lowercase();
+    if value.is_empty() { String::new() }
+    else if value.starts_with('.') { value }
+    else { format!(".{value}") }
 }
 
 fn search_worker(
