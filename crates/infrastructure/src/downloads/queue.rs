@@ -571,14 +571,7 @@ impl GalleryDownloadQueue {
     }
 
     fn open(&self) -> Result<Connection, String> {
-        let connection = Connection::open(&self.database_path).map_err(|error| error.to_string())?;
-        connection
-            .pragma_update(None, "synchronous", "NORMAL")
-            .map_err(|error| error.to_string())?;
-        connection
-            .pragma_update(None, "busy_timeout", 5000)
-            .map_err(|error| error.to_string())?;
-        Ok(connection)
+        open_queue_database(&self.database_path)
     }
 
     fn upsert(&self, connection: &Connection, item: &GalleryDownloadQueueItem) -> Result<(), String> {
@@ -698,8 +691,10 @@ impl SharedQueue {
                     current.status = GalleryDownloadStatus::Downloading;
                     current.error = None;
                 }
+                // Keep the Downloading transition in memory only. The durable row
+                // remains Pending until the final result is known, so a crash safely
+                // retries the item without an extra SQLite transaction per download.
                 let updated = inner.items.get(&key).cloned().unwrap();
-                let _ = self.persist(&updated);
                 updated
             };
 
@@ -893,8 +888,7 @@ impl SharedQueue {
     }
 
     fn persist(&self, item: &GalleryDownloadQueueItem) -> Result<(), String> {
-        let connection =
-            Connection::open(&self.database_path).map_err(|error| error.to_string())?;
+        let connection = open_queue_database(&self.database_path)?;
         let post_json = serde_json::to_string(&item.post).map_err(|error| error.to_string())?;
         connection
             .execute(
@@ -927,7 +921,7 @@ impl SharedQueue {
     }
 
     fn lookup_hash(&self, hash: &str) -> Option<PathBuf> {
-        let connection = Connection::open(&self.database_path).ok()?;
+        let connection = open_queue_database(&self.database_path).ok()?;
         connection
             .query_row(
                 "SELECT file_path FROM gallery_content_hashes WHERE content_sha256=?1;",
@@ -942,8 +936,7 @@ impl SharedQueue {
     }
 
     fn save_hash(&self, hash: &str, path: &Path) -> Result<(), String> {
-        let connection =
-            Connection::open(&self.database_path).map_err(|error| error.to_string())?;
+        let connection = open_queue_database(&self.database_path)?;
         connection
             .execute(
                 "INSERT INTO gallery_content_hashes(content_sha256, file_path)
@@ -954,6 +947,17 @@ impl SharedQueue {
             .map_err(|error| error.to_string())?;
         Ok(())
     }
+}
+
+fn open_queue_database(path: &Path) -> Result<Connection, String> {
+    let connection = Connection::open(path).map_err(|error| error.to_string())?;
+    connection
+        .pragma_update(None, "synchronous", "NORMAL")
+        .map_err(|error| error.to_string())?;
+    connection
+        .pragma_update(None, "busy_timeout", 5000)
+        .map_err(|error| error.to_string())?;
+    Ok(connection)
 }
 
 fn paths_equal(a: &Path, b: &Path) -> bool {
