@@ -153,7 +153,7 @@ impl PictureMobverApp {
                                 self.x_batch_waiting = true;
                                 match self.gallery.queue.enqueue(&posts, &destination) {
                                     Ok(queued) => {
-                                        self.downloads.start(&self.gallery.providers);
+                                        self.start_x_download_workers();
                                         self.x_browser_status = format!(
                                             "Batch captured · {} new images · {} added to queue · downloading before next batch.",
                                             added, queued
@@ -223,6 +223,21 @@ impl PictureMobverApp {
             let _ = webview.evaluate_script("window.__pictureMobverContinue?.();");
         }
     }
+
+    fn start_x_download_workers(&mut self) {
+        if self.downloads.running {
+            // The active Downloads session may have started before X items were enqueued.
+            // Add X workers independently; queue item state transitions prevent duplicate downloads.
+            let queue = self.gallery.queue.clone();
+            let provider: Arc<dyn GallerySourceProvider> = self.x_provider.clone();
+            let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            std::thread::spawn(move || {
+                let _ = queue.process_pending(provider, None, cancelled);
+            });
+        } else {
+            self.downloads.start(&self.gallery.providers);
+        }
+    }
     fn x_browser_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, frame: &eframe::Frame) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Choose download folder").clicked() {
@@ -235,7 +250,7 @@ impl PictureMobverApp {
                             self.x_batch_waiting = true;
                             if let Some(destination) = self.gallery.destination.clone() {
                                 match self.gallery.queue.enqueue(&posts, &destination) {
-                                    Ok(_) => self.downloads.start(&self.gallery.providers),
+                                    Ok(_) => self.start_x_download_workers(),
                                     Err(error) => {
                                         self.x_batch_waiting = false;
                                         self.x_batch_post_ids.clear();
