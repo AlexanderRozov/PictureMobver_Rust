@@ -191,7 +191,7 @@ impl PictureMobverApp {
             ui.add(egui::Slider::new(&mut self.x_scroll_interval, 0.5..=5.0).suffix(" s"));
         });
         ui.label(&self.x_browser_status);
-        let (pending, downloading, completed, failed, unavailable) = self.gallery.queue.status_counts();
+        let (pending, downloading, completed, failed, unavailable) = self.gallery.queue.status_counts_for_source("x");
         ui.label(format!(
             "Posts discovered: {} · Images found: {} · Queue: {} total · {} pending · {} downloading · {} downloaded · {} failed · {} unavailable",
             self.x_provider.captured_post_count(),
