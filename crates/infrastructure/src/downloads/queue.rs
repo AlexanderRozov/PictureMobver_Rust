@@ -238,6 +238,22 @@ impl GalleryDownloadQueue {
             .count()
     }
 
+    /// Returns queue status totals without cloning or sorting queue items.
+    pub fn status_counts(&self) -> (usize, usize, usize, usize, usize) {
+        let inner = self.inner.lock().unwrap();
+        let mut counts = (0, 0, 0, 0, 0);
+        for item in inner.items.values() {
+            match item.status {
+                GalleryDownloadStatus::Pending => counts.0 += 1,
+                GalleryDownloadStatus::Downloading => counts.1 += 1,
+                GalleryDownloadStatus::Completed => counts.2 += 1,
+                GalleryDownloadStatus::Failed => counts.3 += 1,
+                GalleryDownloadStatus::Unavailable => counts.4 += 1,
+            }
+        }
+        counts
+    }
+
     pub fn get_concurrency_status(&self) -> (usize, usize, usize) {
         self.global_slots.status()
     }
