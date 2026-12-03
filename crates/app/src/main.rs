@@ -46,27 +46,36 @@ pub struct PictureMobverApp {
 
 impl PictureMobverApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        log_startup("app: loading settings");
         let settings = settings::AppSettings::load();
+        log_startup("app: settings loaded");
         let ui_scale = settings.ui_scale.clamp(0.8, 1.2);
         cc.egui_ctx.set_zoom_factor(ui_scale);
         apply_theme(&cc.egui_ctx);
 
         let providers =
             picturemobver_infrastructure::sources::default_gallery_providers().unwrap_or_default();
+        log_startup("app: providers ready");
         let selected_sources: HashSet<String> = if settings.selected_sources.is_empty() {
             ["danbooru".to_string()].into_iter().collect()
         } else {
             settings.selected_sources.iter().cloned().collect()
         };
+        log_startup("app: building gallery state");
         let gallery = gallery::GalleryState::new(
             providers,
             selected_sources,
             &settings,
         );
+        log_startup("app: gallery state ready");
         let local = local::LocalState::new(&settings);
+        log_startup("app: local state ready");
         let downloads = downloads::DownloadsState::new(gallery.queue.clone());
+        log_startup("app: downloads ready");
         let duplicates = duplicates::DuplicatesState::new(&settings);
+        log_startup("app: duplicates ready");
         let (tray, tray_show_id, tray_quit_id) = create_tray_icon();
+        log_startup("app: tray ready");
 
         Self {
             tab: Tab::Local,

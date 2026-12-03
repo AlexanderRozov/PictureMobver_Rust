@@ -126,6 +126,8 @@ pub struct GalleryState {
     pub rule34_user_id: String,
     pub local_files: HashMap<String, LocalGalleryFile>,
     pub local_index_directory: Option<PathBuf>,
+    /// Background local-folder indexing (C# builds this on `Task.Run`, never blocking the UI).
+    pub local_index_rx: Option<Receiver<(PathBuf, HashMap<String, LocalGalleryFile>)>>,
     pub status: String,
     pub show_download_all: bool,
     pub suggestion_rx: Option<Receiver<TagSuggestionEvent>>,
@@ -219,6 +221,7 @@ impl GalleryState {
             rule34_user_id: settings.rule34_user_id.clone(),
             local_files: HashMap::new(),
             local_index_directory: None,
+            local_index_rx: None,
             status: "Ready.".into(),
             show_download_all: false,
             suggestion_rx: None,
@@ -226,7 +229,9 @@ impl GalleryState {
             last_include_prefix: String::new(),
             last_exclude_prefix: String::new(),
         };
-        state.rebuild_local_index();
+        // C# indexes the destination on a background thread so the first frame
+        // is never blocked; do the same here. `drain()` applies the result.
+        state.request_local_index_rebuild();
         if state.download_session_active {
             state.download_all.status = format!(
                 "An unfinished Download all was found (page {}). Press Resume to continue.",
@@ -260,7 +265,28 @@ impl GalleryState {
         self.rebuild_local_index();
     }
 
+    /// Spawns a background thread to (re)build the local-folder index, mirroring
+    /// C# `EnsureLocalGalleryFileIndexAsync` which runs `LocalGalleryFileIndex.Build`
+    /// on `Task.Run`. The result is applied in `drain()`.
+    pub fn request_local_index_rebuild(&mut self) {
+        let Some(directory) = self.destination.clone() else {
+            self.local_files.clear();
+            self.local_index_directory = None;
+            self.local_index_rx = None;
+            return;
+        };
+        let (tx, rx) = unbounded();
+        self.local_index_rx = Some(rx);
+        let directory_for_thread = directory.clone();
+        std::thread::spawn(move || {
+            let files = util::build_local_gallery_index(&directory_for_thread);
+            let _ = tx.send((directory_for_thread, files));
+        });
+    }
+
     pub fn rebuild_local_index(&mut self) {
+        // A synchronous rebuild supersedes any in-flight background rebuild.
+        self.local_index_rx = None;
         let Some(directory) = self.destination.clone() else {
             self.local_files.clear();
             self.local_index_directory = None;
@@ -274,6 +300,7 @@ impl GalleryState {
     }
 
     pub fn refresh_local_index(&mut self) {
+        self.local_index_rx = None;
         let Some(directory) = self.destination.clone() else {
             self.local_files.clear();
             self.local_index_directory = None;
@@ -284,8 +311,11 @@ impl GalleryState {
     }
 
     pub fn local_file_for(&self, post: &GalleryPost) -> Option<&LocalGalleryFile> {
+        // C# `LocalGalleryFileIndex.TryGet` re-checks `File.Exists` and drops
+        // stale entries; mirror that so a deleted local copy isn't reused.
         self.local_files
             .get(&format!("{}_{}", post.source_id, post.id))
+            .filter(|file| file.path.exists())
     }
 
     pub fn build_query(&self) -> String {
@@ -410,6 +440,7 @@ impl GalleryState {
     }
 
     pub fn drain(&mut self, ctx: &egui::Context) -> bool {
+        self.drain_local_index();
         self.drain_search();
         self.drain_thumbnails(ctx);
         self.drain_preview(ctx);
@@ -424,6 +455,27 @@ impl GalleryState {
         self.download_running = self.download_all.running;
         self.queue_items = self.queue.items();
         finished_cleanly
+    }
+
+    /// Applies a background local-folder index when it finishes.
+    fn drain_local_index(&mut self) {
+        if self.local_index_rx.is_none() {
+            return;
+        }
+        let mut received = None;
+        if let Some(rx) = &self.local_index_rx {
+            while let Ok(value) = rx.try_recv() {
+                received = Some(value);
+            }
+        }
+        if let Some((directory, files)) = received {
+            self.local_index_rx = None;
+            // Only apply if the destination hasn't changed in the meantime.
+            if self.destination.as_deref() == Some(directory.as_path()) {
+                self.local_files = files;
+                self.local_index_directory = Some(directory);
+            }
+        }
     }
 
     fn drain_search(&mut self) {
@@ -884,7 +936,9 @@ impl GalleryState {
             self.queue_status = "Select at least one gallery source.".into();
             return;
         }
-        self.rebuild_local_index();
+        // Freshly scan the destination so nothing already on disk is re-downloaded
+        // (C# `EnsureLocalGalleryFileIndexAsync(forceRefresh: true)`).
+        self.refresh_local_index();
         let existing: HashSet<String> = self.local_files.keys().cloned().collect();
         self.download_all.start(
             providers,
