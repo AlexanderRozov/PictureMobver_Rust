@@ -10,9 +10,13 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout SHA-256 repository
+        shell: pwsh
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin https://github.com/AlexanderRozov/PictureMobver_Rust.git
+          git fetch --depth=1 origin refs/heads/feature/x-webview2-gallery
+          git checkout -B feature/x-webview2-gallery FETCH_HEAD
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo
