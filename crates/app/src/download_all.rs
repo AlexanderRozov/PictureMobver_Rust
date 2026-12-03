@@ -121,6 +121,8 @@ impl DownloadAllState {
         lanes: usize,
         destination: PathBuf,
         existing: HashSet<String>,
+        download_extensions: Vec<String>,
+        ignored_extensions: Vec<String>,
     ) {
         if self.running {
             return;
@@ -155,6 +157,8 @@ impl DownloadAllState {
                 lane_count,
                 destination,
                 existing,
+                download_extensions,
+                ignored_extensions,
                 tx,
                 cancel,
                 log_path,
@@ -332,6 +336,13 @@ impl SourceGate {
     }
 }
 
+fn normalize_extension(value: &str) -> String {
+    let value = value.trim().to_ascii_lowercase();
+    if value.is_empty() { String::new() }
+    else if value.starts_with('.') { value }
+    else { format!(".{value}") }
+}
+
 fn lane_limit(source_id: &str) -> usize {
     match source_id.to_ascii_lowercase().as_str() {
         "danbooru" => 4,
@@ -378,6 +389,8 @@ fn run(
     lane_count: usize,
     destination: PathBuf,
     existing: HashSet<String>,
+    download_extensions: Vec<String>,
+    ignored_extensions: Vec<String>,
     tx: Sender<DownloadAllEvent>,
     cancel: Arc<AtomicBool>,
     log_path: PathBuf,
@@ -506,6 +519,17 @@ fn run(
                     break 'providers;
                 }
                 if GalleryPostTagFilter::is_excluded_by_tags(&post, &excluded_tags) {
+                    continue;
+                }
+                let extension = normalize_extension(&post.file_extension);
+                let ignored = ignored_extensions.iter().any(|value| normalize_extension(value) == extension);
+                let allowed = download_extensions.iter().any(|value| normalize_extension(value) == extension);
+                if extension.is_empty() || ignored || !allowed {
+                    {
+                        let mut counters = counters.lock().unwrap();
+                        counters.skipped += 1;
+                    }
+                    send_progress(&tx, &counters, &format!("Ignored extension {}", if extension.is_empty() { "(unknown)" } else { extension.as_str() }));
                     continue;
                 }
                 let stem = format!("{}_{}", post.source_id, post.id);
