@@ -29,7 +29,6 @@ const GALLERY_THUMBNAIL_CACHE_LIMIT: usize = 600;
 /// Decoded thumbnail pixels kept in memory (C# uses a 128 MiB bitmap cache).
 const GALLERY_THUMBNAIL_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT: usize = 10_000;
-const GALLERY_THUMBNAIL_IN_FLIGHT_LIMIT: usize = 16;
 const GALLERY_PREVIEW_MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Default)]
