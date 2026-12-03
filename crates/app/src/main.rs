@@ -193,8 +193,9 @@ impl PictureMobverApp {
         ui.label(&self.x_browser_status);
         let (pending, downloading, completed, failed, unavailable) = self.gallery.queue.status_counts_for_source("x");
         ui.label(format!(
-            "Posts discovered: {} · Images found: {} · Queue: {} total · {} pending · {} downloading · {} downloaded · {} failed · {} unavailable",
+            "Posts discovered: {} · Posts with images: {} · Images found: {} · Queue: {} total · {} pending · {} downloading · {} downloaded · {} failed · {} unavailable",
             self.x_provider.captured_post_count(),
+            self.x_provider.posts_with_images_count(),
             self.x_provider.captured_image_count(),
             pending + downloading + completed + failed + unavailable,
             pending, downloading, completed, failed, unavailable
