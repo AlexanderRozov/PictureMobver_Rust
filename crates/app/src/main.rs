@@ -134,7 +134,7 @@ impl PictureMobverApp {
         }
     }
 
-    fn x_browser_ui(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+    fn x_browser_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, frame: &eframe::Frame) {
         ui.horizontal(|ui| {
             if ui.button("Capture visible posts").clicked() {
                 #[cfg(windows)]
@@ -156,7 +156,7 @@ impl PictureMobverApp {
         let bounds = ui.available_rect_before_wrap();
         ui.allocate_rect(bounds, egui::Sense::hover());
         #[cfg(windows)]
-        self.ensure_x_webview(frame, bounds);
+        self.ensure_x_webview(ctx, frame, bounds);
         #[cfg(not(windows))]
         {
             let _ = frame;
@@ -165,7 +165,7 @@ impl PictureMobverApp {
     }
 
     #[cfg(windows)]
-    fn ensure_x_webview(&mut self, frame: &eframe::Frame, bounds: egui::Rect) {
+    fn ensure_x_webview(&mut self, ctx: &egui::Context, frame: &eframe::Frame, bounds: egui::Rect) {
         use wry::dpi::{LogicalPosition, LogicalSize};
         use wry::WebViewBuilderExtWindows;
 
@@ -178,6 +178,7 @@ impl PictureMobverApp {
             let profile_path = picturemobver_infrastructure::ensure_app_data_directory().join("XWebView2");
             self.x_web_context = Some(wry::WebContext::new(Some(profile_path)));
             let sender = self.x_capture_tx.clone();
+            let repaint_context = ctx.clone();
             let builder = wry::WebViewBuilder::new_with_web_context(
                 self.x_web_context.as_mut().expect("X WebView context must exist"),
             )
@@ -186,7 +187,9 @@ impl PictureMobverApp {
             .with_devtools(true)
             .with_browser_accelerator_keys(true)
             .with_ipc_handler(move |request| {
-                let _ = sender.send(request.body().clone());
+                if sender.send(request.body().clone()).is_ok() {
+                    repaint_context.request_repaint();
+                }
             });
 
             match builder.build_as_child(frame) {
@@ -349,7 +352,7 @@ impl eframe::App for PictureMobverApp {
                 Tab::Gallery => self.gallery_ui(ctx, ui),
                 Tab::Downloads => self.downloads_ui(ctx, ui),
                 Tab::Compressor => self.compressor.ui(ui, ctx),
-                Tab::XBrowser => self.x_browser_ui(ui, frame),
+                Tab::XBrowser => self.x_browser_ui(ctx, ui, frame),
             });
 
         self.settings_ui(ctx);
