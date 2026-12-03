@@ -3,7 +3,7 @@ use crate::loaders::{ImageLoader, LoadRequest, LoadSource, LoadedKind};
 use crate::settings::AppSettings;
 use crate::util::{self, LocalGalleryFile};
 use crate::PictureMobverApp;
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use egui::{Color32, RichText};
 use picturemobver_core::gallery::{
     GallerySourceProvider, GallerySourceProviderRegistry,
@@ -396,7 +396,8 @@ impl GalleryState {
         let query = self.build_query();
         let page_size = self.page_size.clamp(12, 200);
         let excluded = self.exclude_tags.clone();
-        let (tx, rx) = unbounded();
+        // Apply backpressure when the UI is busy; never buffer an entire large search in RAM.
+        let (tx, rx) = bounded(GALLERY_SEARCH_PAGE_CONCURRENCY as usize * 4);
         self.search_rx = Some(rx);
 
         std::thread::spawn(move || {
