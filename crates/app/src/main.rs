@@ -250,7 +250,7 @@ const X_CAPTURE_SCRIPT: &str = r#"
   const captured = [];
   for (const article of articles) {
     const statusHref = article.querySelector('a[href*="/status/"]')?.getAttribute('href') || '';
-    const statusMatch = statusHref.match(/\\/status\\/(\\d+)/);
+    const statusMatch = statusHref.match(/\/status\/(\d+)/);
     if (!statusMatch) continue;
     const userText = article.querySelector('[data-testid="User-Name"]')?.innerText || '';
     const author = userText.match(/@[A-Za-z0-9_]+/)?.[0] || '';
