@@ -20,3 +20,6 @@ rfd.workspace = true
 trash.workspace = true
 url.workspace = true
 tray-icon.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wry = "0.58.2"
