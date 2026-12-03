@@ -506,7 +506,7 @@ impl GalleryState {
                         self.thumb_pending.clear();
                         self.thumb_cursor = self.posts.len();
                         self.search_status = format!(
-                            "Large result set (> {GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT:N0}) · thumbnail downloads disabled to reduce I/O"
+                            "Large result set (> {GALLERY_LARGE_RESULT_THUMBNAIL_LIMIT}) · thumbnail downloads disabled to reduce I/O"
                         );
                     }
                     if let Some(total) = page.total_count {
