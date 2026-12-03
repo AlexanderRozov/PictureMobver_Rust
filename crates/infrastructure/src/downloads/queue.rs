@@ -411,7 +411,10 @@ impl GalleryDownloadQueue {
         destination_directory: &Path,
     ) -> Result<usize, String> {
         self.load()?;
-        let connection = self.open()?;
+        let mut connection = self.open()?;
+        // Bulk enqueue can contain thousands of posts. Commit the batch once
+        // instead of forcing one SQLite transaction and journal update per row.
+        let transaction = connection.transaction().map_err(|error| error.to_string())?;
         let mut added = 0;
         let mut inner = self.inner.lock().unwrap();
         for post in posts {
@@ -442,10 +445,11 @@ impl GalleryDownloadQueue {
                 error: None,
                 added_at_utc: chrono::Utc::now(),
             };
-            self.upsert(&connection, &item)?;
+            self.upsert(&transaction, &item)?;
             inner.items.insert(key, item);
             added += 1;
         }
+        transaction.commit().map_err(|error| error.to_string())?;
         Ok(added)
     }
 
