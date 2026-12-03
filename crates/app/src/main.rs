@@ -45,6 +45,9 @@ pub struct PictureMobverApp {
     x_capture_tx: Sender<String>,
     x_capture_rx: Receiver<String>,
     x_browser_status: String,
+    x_include_quoted: bool,
+    x_scroll_interval: f32,
+    x_scanning: bool,
     #[cfg(windows)]
     x_web_context: Option<wry::WebContext>,
     #[cfg(windows)]
@@ -108,6 +111,9 @@ impl PictureMobverApp {
             x_capture_tx,
             x_capture_rx,
             x_browser_status: "X WebView2 is ready. Open this tab to sign in.".into(),
+            x_include_quoted: false,
+            x_scroll_interval: 1.5,
+            x_scanning: false,
             #[cfg(windows)]
             x_web_context: None,
             #[cfg(windows)]
@@ -121,37 +127,76 @@ impl PictureMobverApp {
 
     fn drain_x_capture(&mut self) {
         while let Ok(payload) = self.x_capture_rx.try_recv() {
-            match self.x_provider.publish_capture(&payload) {
+            match self.x_provider.publish_capture(&payload, self.x_include_quoted) {
                 Ok(added) => {
-                    self.x_browser_status = if added > 0 {
-                        format!("Captured {added} new X media item(s). Enable X / Twitter in Gallery Browser and search.")
+                    let mut queued = 0usize;
+                    if let Some(destination) = self.gallery.destination.clone() {
+                        match self.x_provider.drain_pending_downloads() {
+                            Ok(posts) => match self.gallery.queue.enqueue(&posts, &destination) {
+                                Ok(count) => queued = count,
+                                Err(error) => self.x_browser_status = format!("X queue error: {error}"),
+                            },
+                            Err(error) => self.x_browser_status = format!("X capture queue error: {error}"),
+                        }
+                    }
+                    self.x_browser_status = if self.gallery.destination.is_none() {
+                        format!("{} posts · {} images found. Select a download folder in Gallery Browser to enqueue media.", self.x_provider.captured_post_count(), self.x_provider.captured_image_count())
                     } else {
-                        "No new media found in the visible posts. Scroll and capture again.".into()
+                        format!("{} posts · {} images found · {queued} newly queued · queue pending {}.", self.x_provider.captured_post_count(), self.x_provider.captured_image_count(), self.gallery.queue.pending_count())
                     };
+                    if added == 0 && self.x_provider.captured_image_count() == 0 {
+                        self.x_browser_status = "No post images detected yet. The collector will keep scrolling and retry on the next step.".into();
+                    }
                 }
                 Err(error) => self.x_browser_status = format!("X capture failed: {error}"),
             }
         }
+        if self.gallery.destination.is_some() {
+            if let Ok(posts) = self.x_provider.drain_pending_downloads() {
+                if !posts.is_empty() {
+                    if let Some(destination) = self.gallery.destination.clone() {
+                        match self.gallery.queue.enqueue(&posts, &destination) {
+                            Ok(count) => self.x_browser_status = format!("Queued {count} additional X image(s)."),
+                            Err(error) => self.x_browser_status = format!("X queue error: {error}"),
+                        }
+                    }
+                }
+            }
+        }
     }
-
     fn x_browser_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, frame: &eframe::Frame) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Capture visible posts").clicked() {
                 #[cfg(windows)]
                 if let Some(webview) = &self.x_webview {
-                    if let Err(error) = webview.evaluate_script(X_CAPTURE_SCRIPT) {
-                        self.x_browser_status = format!("Could not capture X posts: {error}");
-                    } else {
-                        self.x_browser_status = "Reading visible X posts…".into();
-                    }
-                }
-                #[cfg(not(windows))]
-                {
-                    self.x_browser_status = "The embedded X browser is currently supported on Windows only.".into();
+                    let _ = webview.evaluate_script("window.__pictureMobverScan?.();");
+                    self.x_browser_status = "Scanning currently loaded posts…".into();
                 }
             }
-            ui.label(&self.x_browser_status);
+            if ui.button(if self.x_scanning { "Stop scrolling" } else { "Start automatic collection" }).clicked() {
+                #[cfg(windows)]
+                if let Some(webview) = &self.x_webview {
+                    if self.x_scanning {
+                        let _ = webview.evaluate_script("window.__pictureMobverStop?.();");
+                        self.x_scanning = false;
+                    } else {
+                        let interval = (self.x_scroll_interval * 1000.0).round().clamp(500.0, 5000.0) as u64;
+                        let _ = webview.evaluate_script(&format!("window.__pictureMobverStart?.({interval});"));
+                        self.x_scanning = true;
+                    }
+                }
+            }
+            ui.checkbox(&mut self.x_include_quoted, "Include quoted posts");
+            ui.label("Scroll interval");
+            ui.add(egui::Slider::new(&mut self.x_scroll_interval, 0.5..=5.0).suffix(" s"));
         });
+        ui.label(&self.x_browser_status);
+        ui.label(format!(
+            "Posts discovered: {} · Images found: {} · Queue pending: {}",
+            self.x_provider.captured_post_count(),
+            self.x_provider.captured_image_count(),
+            self.gallery.queue.pending_count()
+        ));
         ui.separator();
         let bounds = ui.available_rect_before_wrap();
         ui.allocate_rect(bounds, egui::Sense::hover());
@@ -248,24 +293,48 @@ impl PictureMobverApp {
 
 const X_CAPTURE_SCRIPT: &str = r#"
 (() => {
-  const articles = Array.from(document.querySelectorAll('article'));
-  const captured = [];
-  for (const article of articles) {
-    const statusHref = article.querySelector('a[href*="/status/"]')?.getAttribute('href') || '';
-    const statusMatch = statusHref.match(/\/status\/(\d+)/);
-    if (!statusMatch) continue;
-    const userText = article.querySelector('[data-testid="User-Name"]')?.innerText || '';
-    const author = userText.match(/@[A-Za-z0-9_]+/)?.[0] || '';
-    const text = article.querySelector('[data-testid="tweetText"]')?.innerText || '';
-    const mediaUrls = Array.from(article.querySelectorAll('img[src*="pbs.twimg.com/media/"]'))
-      .filter(image => image.closest('article') === article)
-      .map(image => image.currentSrc || image.src)
-      .filter(url => url && !url.includes('/profile_images/'));
-    const uniqueMedia = Array.from(new Set(mediaUrls));
-    if (!uniqueMedia.length) continue;
-    captured.push({ tweetId: statusMatch[1], author, text, mediaUrls: uniqueMedia });
-  }
-  window.ipc.postMessage(JSON.stringify(captured));
+  const scan = () => {
+    const seen = window.__pictureMobverSeenPosts || (window.__pictureMobverSeenPosts = new Set());
+    const captured = [];
+    for (const article of document.querySelectorAll('article')) {
+      const anchors = Array.from(article.querySelectorAll('a[href*="/status/"]'))
+        .filter(anchor => anchor.closest('article') === article);
+      const statusHref = anchors[0]?.getAttribute('href') || '';
+      const match = statusHref.match(/\/status\/(\d+)/);
+      if (!match || seen.has(match[1])) continue;
+      const isQuoted = !!article.parentElement?.closest('article');
+      const userText = article.querySelector('[data-testid="User-Name"]')?.innerText || '';
+      const author = userText.match(/@[A-Za-z0-9_]+/)?.[0] || '';
+      const text = article.querySelector('[data-testid="tweetText"]')?.innerText || '';
+      const mediaUrls = Array.from(article.querySelectorAll('[data-testid="tweetPhoto"] img'))
+        .filter(image => image.closest('article') === article)
+        .map(image => image.currentSrc || image.src)
+        .filter(url => url && /^https:\/\/pbs\.twimg\.com\/media\//i.test(url));
+      seen.add(match[1]);
+      captured.push({
+        tweetId: match[1],
+        postUrl: statusHref.startsWith('http') ? statusHref : 'https://x.com' + statusHref,
+        author,
+        text,
+        isQuoted,
+        mediaUrls: Array.from(new Set(mediaUrls))
+      });
+    }
+    if (captured.length) window.ipc.postMessage(JSON.stringify(captured));
+  };
+  window.__pictureMobverScan = scan;
+  window.__pictureMobverStart = (interval) => {
+    window.__pictureMobverStop?.();
+    scan();
+    window.__pictureMobverTimer = setInterval(() => {
+      scan();
+      window.scrollBy(0, Math.round(window.innerHeight * 0.65));
+    }, interval);
+  };
+  window.__pictureMobverStop = () => {
+    if (window.__pictureMobverTimer) clearInterval(window.__pictureMobverTimer);
+    window.__pictureMobverTimer = null;
+  };
 })();
 "#;
 
