@@ -22,4 +22,4 @@ url.workspace = true
 tray-icon.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-wry = "0.58.2"
+wry = "0.55.1"
