@@ -18,6 +18,8 @@ pub struct AppSettings {
     pub selected_sources: Vec<String>,
     pub gallery_page_size: u32,
     pub download_lanes: usize,
+    pub download_extensions: Vec<String>,
+    pub ignored_extensions: Vec<String>,
     pub download_start_page: u32,
     pub download_image_limit: u32,
     pub download_page_limit: u32,
@@ -49,6 +51,8 @@ impl Default for AppSettings {
             selected_sources: vec!["danbooru".into()],
             gallery_page_size: 50,
             download_lanes: 3,
+            download_extensions: vec![".jpg".into(), ".jpeg".into(), ".png".into(), ".gif".into(), ".webp".into(), ".avif".into(), ".bmp".into(), ".tif".into(), ".tiff".into()],
+            ignored_extensions: Vec::new(),
             download_start_page: 1,
             download_image_limit: 0,
             download_page_limit: 0,
@@ -202,6 +206,8 @@ impl PictureMobverApp {
         self.settings.selected_sources = self.gallery.selected_sources.iter().cloned().collect();
         self.settings.gallery_page_size = self.gallery.page_size;
         self.settings.download_lanes = self.gallery.download_lanes;
+        self.settings.download_extensions = self.gallery.download_extensions.clone();
+        self.settings.ignored_extensions = self.gallery.ignored_extensions.clone();
         self.settings.download_start_page = self.gallery.download_start_page;
         self.settings.download_image_limit = self.gallery.download_image_limit;
         self.settings.download_page_limit = self.gallery.download_page_limit;
@@ -339,6 +345,55 @@ impl PictureMobverApp {
                         self.save_settings();
                     }
                     ui.small("Rule34 requires both values. They are stored in the app data folder.");
+
+                    ui.separator();
+                    ui.heading("Download extensions");
+                    ui.small("Only checked extensions are downloaded. Ignore takes priority.");
+                    let mut extensions = self.gallery.download_extensions.clone();
+                    extensions.extend(self.gallery.ignored_extensions.iter().cloned());
+                    for extension in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".tif", ".tiff"] {
+                        if !extensions.iter().any(|value| value.eq_ignore_ascii_case(extension)) {
+                            extensions.push(extension.to_string());
+                        }
+                    }
+                    extensions.sort();
+                    extensions.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                    let mut extension_changed = false;
+                    for extension in extensions {
+                        ui.horizontal(|ui| {
+                            ui.label(extension.as_str());
+                            let mut download = self.gallery.download_extensions.iter().any(|value| value.eq_ignore_ascii_case(&extension));
+                            let mut ignore = self.gallery.ignored_extensions.iter().any(|value| value.eq_ignore_ascii_case(&extension));
+                            if ui.checkbox(&mut download, "Download").changed() {
+                                extension_changed = true;
+                                self.gallery.download_extensions.retain(|value| !value.eq_ignore_ascii_case(&extension));
+                                self.gallery.ignored_extensions.retain(|value| !value.eq_ignore_ascii_case(&extension));
+                                if download { self.gallery.download_extensions.push(extension.clone()); }
+                            }
+                            if ui.checkbox(&mut ignore, "Ignore").changed() {
+                                extension_changed = true;
+                                self.gallery.download_extensions.retain(|value| !value.eq_ignore_ascii_case(&extension));
+                                self.gallery.ignored_extensions.retain(|value| !value.eq_ignore_ascii_case(&extension));
+                                if ignore { self.gallery.ignored_extensions.push(extension.clone()); }
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(&mut self.gallery.extension_input);
+                        if ui.button("Add extension").clicked() {
+                            let mut value = self.gallery.extension_input.trim().to_ascii_lowercase();
+                            if !value.is_empty() {
+                                if !value.starts_with('.') { value.insert(0, '.'); }
+                                if value.len() <= 16 && value[1..].chars().all(|ch| ch.is_ascii_alphanumeric())
+                                    && !self.gallery.download_extensions.iter().chain(self.gallery.ignored_extensions.iter()).any(|x| x.eq_ignore_ascii_case(&value)) {
+                                    self.gallery.download_extensions.push(value);
+                                    extension_changed = true;
+                                }
+                                self.gallery.extension_input.clear();
+                            }
+                        }
+                    });
+                    if extension_changed { self.save_settings(); }
 
                     ui.separator();
                     ui.heading("Download all");

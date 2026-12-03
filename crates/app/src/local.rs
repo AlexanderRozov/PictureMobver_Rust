@@ -3,10 +3,12 @@ use crate::util;
 use crate::PictureMobverApp;
 use egui::{Color32, RichText};
 use picturemobver_core::gallery::ImageSourceProvider;
+use picturemobver_core::duplicates::DuplicateGroupKind;
 use picturemobver_core::models::{
     file_stem, ImageFile, ImageSourceRequest, SortDestination, SortMode,
 };
 use picturemobver_core::sort::FileSortService;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
@@ -472,26 +474,63 @@ impl PictureMobverApp {
                     }
                 });
                 ui.add_space(4.0);
+                let mut duplicate_markers: HashMap<PathBuf, (String, Color32, DuplicateGroupKind, usize)> = HashMap::new();
+                let mut scanned_paths = std::collections::HashSet::new();
+                if let Some(result) = self.duplicates.result.as_ref() {
+                    for file in &result.files {
+                        scanned_paths.insert(file.full_path.clone());
+                    }
+                    for (group_index, group) in result.exact_groups.iter().enumerate() {
+                        let label = format!("EXACT · {} copies · recoverable {}", group.files.len(), util::format_byte_count(group.wasted_bytes()));
+                        for file in &group.files {
+                            duplicate_markers.insert(file.full_path.clone(), (label.clone(), Color32::from_rgb(190, 55, 55), DuplicateGroupKind::Exact, group_index));
+                        }
+                    }
+                    for (group_index, group) in result.visual_groups.iter().enumerate() {
+                        let label = format!("VISUAL · {} copies · recoverable {}", group.files.len(), util::format_byte_count(group.wasted_bytes()));
+                        for file in &group.files {
+                            duplicate_markers.entry(file.full_path.clone()).or_insert_with(|| (label.clone(), Color32::from_rgb(190, 125, 35), DuplicateGroupKind::Visual, group_index));
+                        }
+                    }
+                }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let mut clicked = None;
+                        let mut review_request = None;
                         for (position, image_index) in self.local.filtered.iter().enumerate() {
                             let Some(image) = self.local.images.get(*image_index) else {
                                 continue;
                             };
                             let selected = self.local.selected == Some(position);
-                            let label = RichText::new(image.file_name()).size(self.local.list_font_size);
-                            let response = ui.selectable_label(selected, label);
+                            let response = ui.horizontal(|ui| {
+                                let label = RichText::new(image.file_name()).size(self.local.list_font_size);
+                                let response = ui.selectable_label(selected, label);
+                                if let Some((marker, color, kind, group_index)) = duplicate_markers.get(&image.full_path) {
+                                    ui.colored_label(*color, marker.split('·').next().unwrap_or("DUPLICATE"));
+                                    if ui.small_button("Review").on_hover_text("Review every file in this duplicate group").clicked() {
+                                        review_request = Some((*kind, *group_index));
+                                    }
+                                } else if scanned_paths.contains(&image.full_path) {
+                                    ui.colored_label(Color32::from_rgb(40, 135, 75), "UNIQUE");
+                                }
+                                response
+                            }).inner;
                             if response.clicked() {
                                 clicked = Some(position);
                             }
-                            response.on_hover_text(image.full_path.display().to_string());
+                            let tooltip = duplicate_markers.get(&image.full_path)
+                                .map(|(marker, _, _, _)| format!("{}\n{}\n{}", image.full_path.display(), marker, "Use Review to inspect the complete group."))
+                                .unwrap_or_else(|| image.full_path.display().to_string());
+                            response.on_hover_text(tooltip);
                         }
                         if let Some(position) = clicked {
                             self.local.selected = Some(position);
                             self.local.preview_key = None;
                             self.local.ensure_preview(ctx);
+                        }
+                        if let Some((kind, group_index)) = review_request {
+                            self.duplicates.open_review(kind, group_index);
                         }
                     });
                 ui.add_space(6.0);
