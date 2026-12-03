@@ -184,7 +184,6 @@ impl PictureMobverApp {
             .with_url("https://x.com/home")
             .with_bounds(webview_bounds)
             .with_devtools(true)
-            .with_profile_name("PictureMobverX")
             .with_browser_accelerator_keys(true)
             .with_ipc_handler(move |request| {
                 let _ = sender.send(request.body().clone());
