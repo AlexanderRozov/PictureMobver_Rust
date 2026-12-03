@@ -658,7 +658,7 @@ fn x_diagnostic_log_path() -> std::path::PathBuf {
 fn log_x_diagnostic(message: &str) {
     let path = x_diagnostic_log_path();
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{} [thread={:?}] {}", chrono::Utc::now().to_rfc3339(), std::thread::current().id(), message);
+        let _ = writeln!(file, "{} [thread={:?}] {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|value| value.as_millis()).unwrap_or_default(), std::thread::current().id(), message);
     }
 }
 
