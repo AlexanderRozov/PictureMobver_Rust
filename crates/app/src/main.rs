@@ -195,17 +195,8 @@ impl PictureMobverApp {
         }
 
         if self.x_batch_waiting {
-            let items = self.gallery.queue.items();
-            let finished = self.x_batch_post_ids.iter().all(|post_id| {
-                items.iter()
-                    .find(|item| item.source_id.eq_ignore_ascii_case("x") && item.post_id == *post_id)
-                    .is_some_and(|item| matches!(
-                        item.status,
-                        picturemobver_infrastructure::downloads::GalleryDownloadStatus::Completed
-                            | picturemobver_infrastructure::downloads::GalleryDownloadStatus::Failed
-                            | picturemobver_infrastructure::downloads::GalleryDownloadStatus::Unavailable
-                    ))
-            });
+            let batch_ids: Vec<i64> = self.x_batch_post_ids.iter().copied().collect();
+            let finished = self.gallery.queue.are_items_terminal("x", &batch_ids);
             if finished {
                 self.x_batch_waiting = false;
                 self.x_batch_post_ids.clear();
