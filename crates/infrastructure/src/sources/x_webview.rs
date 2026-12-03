@@ -14,6 +14,8 @@ use url::Url;
 #[derive(Clone)]
 pub struct XWebViewGalleryProvider {
     posts: Arc<Mutex<Vec<GalleryPost>>>,
+    pending_downloads: Arc<Mutex<Vec<GalleryPost>>>,
+    seen_tweet_ids: Arc<Mutex<HashSet<String>>>,
     client: Client,
 }
 
@@ -26,19 +28,23 @@ impl XWebViewGalleryProvider {
             .map_err(|error| error.to_string())?;
         Ok(Self {
             posts: Arc::new(Mutex::new(Vec::new())),
+            pending_downloads: Arc::new(Mutex::new(Vec::new())),
+            seen_tweet_ids: Arc::new(Mutex::new(HashSet::new())),
             client,
         })
     }
 
     /// Merges a JSON array captured from currently loaded X timeline articles.
     /// Returns the number of newly discovered media items.
-    pub fn publish_capture(&self, json: &str) -> Result<usize, String> {
+    pub fn publish_capture(&self, json: &str, include_quoted: bool) -> Result<usize, String> {
         let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
         let rows = value
             .as_array()
             .ok_or_else(|| "X capture payload must be a JSON array.".to_string())?;
 
         let mut posts = self.posts.lock().map_err(|error| error.to_string())?;
+        let mut seen_tweet_ids = self.seen_tweet_ids.lock().map_err(|error| error.to_string())?;
+        let mut pending_downloads = self.pending_downloads.lock().map_err(|error| error.to_string())?;
         let mut known: HashSet<(String, i64)> = posts
             .iter()
             .map(|post| (post.source_id.clone(), post.id))
@@ -50,6 +56,9 @@ impl XWebViewGalleryProvider {
             if tweet_id.is_empty() {
                 continue;
             }
+            if !seen_tweet_ids.insert(tweet_id.to_string()) { continue; }
+            let is_quoted = row.get("isQuoted").and_then(Value::as_bool).unwrap_or(false);
+            if is_quoted && !include_quoted { continue; }
             let author = row.get("author").and_then(Value::as_str).unwrap_or_default();
             let text = row.get("text").and_then(Value::as_str).unwrap_or_default();
             let media = match row.get("mediaUrls").and_then(Value::as_array) {
@@ -77,7 +86,7 @@ impl XWebViewGalleryProvider {
                     tags.push(text.to_string());
                 }
 
-                posts.push(GalleryPost {
+                let post = GalleryPost {
                     source_id: "x".to_string(),
                     id,
                     preview_url,
@@ -90,12 +99,27 @@ impl XWebViewGalleryProvider {
                     file_extension: extension,
                     sample_url: None,
                     is_sample: false,
-                });
+                };
+                posts.push(post.clone());
+                pending_downloads.push(post);
                 added += 1;
             }
         }
 
         Ok(added)
+    }
+
+    pub fn drain_pending_downloads(&self) -> Result<Vec<GalleryPost>, String> {
+        let mut pending = self.pending_downloads.lock().map_err(|error| error.to_string())?;
+        Ok(std::mem::take(&mut *pending))
+    }
+
+    pub fn captured_post_count(&self) -> usize {
+        self.seen_tweet_ids.lock().map(|value| value.len()).unwrap_or(0)
+    }
+
+    pub fn captured_image_count(&self) -> usize {
+        self.posts.lock().map(|value| value.len()).unwrap_or(0)
     }
 
     fn validate_media_url(value: &str) -> Result<Url, String> {
