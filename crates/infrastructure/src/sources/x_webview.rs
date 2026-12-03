@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use url::Url;
@@ -143,28 +144,47 @@ impl XWebViewGalleryProvider {
         let extension = normalize_extension(&post.file_extension);
         let final_path = destination.join(format!("x_{}{}", post.id, extension));
         if final_path.exists() {
+            log_x_download(&format!("FILE_ALREADY_EXISTS post_id={} path={}", post.id, final_path.display()));
             return Ok(final_path);
         }
 
-        let bytes = self.open_read(&post.file_url)?;
+        log_x_download(&format!("DOWNLOAD_STARTED post_id={} destination={}", post.id, final_path.display()));
+        let bytes = match self.open_read(&post.file_url) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                log_x_download(&format!("DOWNLOAD_FAILED post_id={} error={}", post.id, error));
+                return Err(error);
+            }
+        };
         if bytes.is_empty() {
-            return Err("X CDN returned an empty media response.".into());
+            let error = "X CDN returned an empty media response.".to_string();
+            log_x_download(&format!("DOWNLOAD_FAILED post_id={} error={}", post.id, error));
+            return Err(error);
         }
 
+        let byte_count = bytes.len();
         let temporary = final_path.with_extension(format!(
             "{}.{}.part",
             extension.trim_start_matches('.'),
             std::process::id()
         ));
-        fs::write(&temporary, bytes).map_err(|error| error.to_string())?;
+        if let Err(error) = fs::write(&temporary, bytes) {
+            let message = error.to_string();
+            log_x_download(&format!("DOWNLOAD_FAILED post_id={} error={}", post.id, message));
+            return Err(message);
+        }
         if final_path.exists() {
             let _ = fs::remove_file(&temporary);
+            log_x_download(&format!("FILE_ALREADY_EXISTS post_id={} path={}", post.id, final_path.display()));
             return Ok(final_path);
         }
         fs::rename(&temporary, &final_path).map_err(|error| {
             let _ = fs::remove_file(&temporary);
-            error.to_string()
+            let message = error.to_string();
+            log_x_download(&format!("DOWNLOAD_FAILED post_id={} error={}", post.id, message));
+            message
         })?;
+        log_x_download(&format!("FILE_SAVED post_id={} bytes={} path={}", post.id, byte_count, final_path.display()));
         Ok(final_path)
     }
 }
@@ -307,5 +327,16 @@ fn normalize_extension(value: &str) -> String {
         value
     } else {
         format!(".{value}")
+    }
+}
+
+fn log_x_download(message: &str) {
+    let path = crate::ensure_app_data_directory().join("x-collection.log");
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_millis())
+            .unwrap_or_default();
+        let _ = writeln!(file, "{} [thread={:?}] {}", timestamp, std::thread::current().id(), message);
     }
 }
