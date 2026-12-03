@@ -4,12 +4,14 @@ pub mod ehentai;
 pub mod gelbooru;
 pub mod http;
 pub mod local_folder;
+pub mod x_webview;
 
 pub use danbooru::{DanbooruGalleryProvider, ParsedQuery};
 pub use e621_yandere::{E621GalleryProvider, YandereGalleryProvider};
 pub use ehentai::EHentaiGalleryProvider;
 pub use gelbooru::GelbooruGalleryProvider;
 pub use local_folder::LocalFolderImageSourceProvider;
+pub use x_webview::XWebViewGalleryProvider;
 
 use picturemobver_core::gallery::GallerySourceProvider;
 use std::sync::Arc;
