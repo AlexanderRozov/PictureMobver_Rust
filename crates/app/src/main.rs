@@ -14,6 +14,8 @@ mod viewer;
 
 use eframe::egui;
 use picturemobver_core::gallery::GallerySourceProvider;
+use picturemobver_infrastructure::sources::XWebViewGalleryProvider;
+use crossbeam_channel::{Receiver, Sender};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -23,6 +25,7 @@ pub enum Tab {
     Gallery,
     Downloads,
     Compressor,
+    XBrowser,
 }
 
 pub struct PictureMobverApp {
@@ -38,6 +41,14 @@ pub struct PictureMobverApp {
     pub viewer: viewer::ViewerState,
     pub duplicates: duplicates::DuplicatesState,
     pub retouch: retouch::RetouchState,
+    x_provider: Arc<XWebViewGalleryProvider>,
+    x_capture_tx: Sender<String>,
+    x_capture_rx: Receiver<String>,
+    x_browser_status: String,
+    #[cfg(windows)]
+    x_web_context: Option<wry::WebContext>,
+    #[cfg(windows)]
+    x_webview: Option<wry::WebView>,
     pub quit_requested: bool,
     tray: Option<tray_icon::TrayIcon>,
     tray_show_id: Option<tray_icon::menu::MenuId>,
@@ -53,8 +64,11 @@ impl PictureMobverApp {
         cc.egui_ctx.set_zoom_factor(ui_scale);
         apply_theme(&cc.egui_ctx);
 
-        let providers =
+        let mut providers =
             picturemobver_infrastructure::sources::default_gallery_providers().unwrap_or_default();
+        let x_provider = Arc::new(XWebViewGalleryProvider::new().expect("X provider initialization failed"));
+        providers.push(x_provider.clone());
+        let (x_capture_tx, x_capture_rx) = crossbeam_channel::unbounded();
         log_startup("app: providers ready");
         let selected_sources: HashSet<String> = if settings.selected_sources.is_empty() {
             ["danbooru".to_string()].into_iter().collect()
@@ -90,10 +104,107 @@ impl PictureMobverApp {
             viewer: viewer::ViewerState::new(),
             duplicates,
             retouch: retouch::RetouchState::default(),
+            x_provider,
+            x_capture_tx,
+            x_capture_rx,
+            x_browser_status: "X WebView2 is ready. Open this tab to sign in.".into(),
+            #[cfg(windows)]
+            x_web_context: None,
+            #[cfg(windows)]
+            x_webview: None,
             quit_requested: false,
             tray,
             tray_show_id,
             tray_quit_id,
+        }
+    }
+
+    fn drain_x_capture(&mut self) {
+        while let Ok(payload) = self.x_capture_rx.try_recv() {
+            match self.x_provider.publish_capture(&payload) {
+                Ok(added) => {
+                    self.x_browser_status = if added > 0 {
+                        format!("Captured {added} new X media item(s). Enable X / Twitter in Gallery Browser and search.")
+                    } else {
+                        "No new media found in the visible posts. Scroll and capture again.".into()
+                    };
+                }
+                Err(error) => self.x_browser_status = format!("X capture failed: {error}"),
+            }
+        }
+    }
+
+    fn x_browser_ui(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+        ui.horizontal(|ui| {
+            if ui.button("Capture visible posts").clicked() {
+                #[cfg(windows)]
+                if let Some(webview) = &self.x_webview {
+                    if let Err(error) = webview.evaluate_script(X_CAPTURE_SCRIPT) {
+                        self.x_browser_status = format!("Could not capture X posts: {error}");
+                    } else {
+                        self.x_browser_status = "Reading visible X posts…".into();
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    self.x_browser_status = "The embedded X browser is currently supported on Windows only.".into();
+                }
+            }
+            ui.label(&self.x_browser_status);
+        });
+        ui.separator();
+        let bounds = ui.available_rect_before_wrap();
+        ui.allocate_rect(bounds, egui::Sense::hover());
+        #[cfg(windows)]
+        self.ensure_x_webview(frame, bounds);
+        #[cfg(not(windows))]
+        {
+            let _ = frame;
+            ui.label("X WebView2 integration is available in the Windows build.");
+        }
+    }
+
+    #[cfg(windows)]
+    fn ensure_x_webview(&mut self, frame: &eframe::Frame, bounds: egui::Rect) {
+        use wry::dpi::{LogicalPosition, LogicalSize};
+        use wry::WebViewBuilderExtWindows;
+
+        let webview_bounds = wry::Rect {
+            position: LogicalPosition::new(bounds.min.x as f64, bounds.min.y as f64).into(),
+            size: LogicalSize::new(bounds.width().max(1.0) as f64, bounds.height().max(1.0) as f64).into(),
+        };
+
+        if self.x_webview.is_none() {
+            let profile_path = picturemobver_infrastructure::ensure_app_data_directory().join("XWebView2");
+            self.x_web_context = Some(wry::WebContext::new(Some(profile_path)));
+            let sender = self.x_capture_tx.clone();
+            let builder = wry::WebViewBuilder::new_with_web_context(
+                self.x_web_context.as_mut().expect("X WebView context must exist"),
+            )
+            .with_url("https://x.com/home")
+            .with_bounds(webview_bounds)
+            .with_devtools(true)
+            .with_profile_name("PictureMobverX")
+            .with_browser_accelerator_keys(true)
+            .with_ipc_handler(move |request| {
+                let _ = sender.send(request.body().clone());
+            });
+
+            match builder.build_as_child(frame) {
+                Ok(webview) => {
+                    self.x_webview = Some(webview);
+                    self.x_browser_status = "X loaded. Sign in, scroll the feed, then capture visible posts.".into();
+                }
+                Err(error) => {
+                    self.x_browser_status = format!("Could not initialize WebView2: {error}");
+                    self.x_web_context = None;
+                }
+            }
+        }
+
+        if let Some(webview) = &self.x_webview {
+            let _ = webview.set_bounds(webview_bounds);
+            let _ = webview.set_visible(true);
         }
     }
 
@@ -133,8 +244,31 @@ impl PictureMobverApp {
     }
 }
 
+const X_CAPTURE_SCRIPT: &str = r#"
+(() => {
+  const articles = Array.from(document.querySelectorAll('article'));
+  const captured = [];
+  for (const article of articles) {
+    const statusHref = article.querySelector('a[href*="/status/"]')?.getAttribute('href') || '';
+    const statusMatch = statusHref.match(/\\/status\\/(\\d+)/);
+    if (!statusMatch) continue;
+    const userText = article.querySelector('[data-testid="User-Name"]')?.innerText || '';
+    const author = userText.match(/@[A-Za-z0-9_]+/)?.[0] || '';
+    const text = article.querySelector('[data-testid="tweetText"]')?.innerText || '';
+    const mediaUrls = Array.from(article.querySelectorAll('img[src*="pbs.twimg.com/media/"]'))
+      .filter(image => image.closest('article') === article)
+      .map(image => image.currentSrc || image.src)
+      .filter(url => url && !url.includes('/profile_images/'));
+    const uniqueMedia = Array.from(new Set(mediaUrls));
+    if (!uniqueMedia.length) continue;
+    captured.push({ tweetId: statusMatch[1], author, text, mediaUrls: uniqueMedia });
+  }
+  window.ipc.postMessage(JSON.stringify(captured));
+})();
+"#;
+
 impl eframe::App for PictureMobverApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         static FIRST_FRAME_LOGGED: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
         if !FIRST_FRAME_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -142,6 +276,13 @@ impl eframe::App for PictureMobverApp {
         }
         self.handle_tray_events(ctx);
         self.handle_close(ctx);
+        self.drain_x_capture();
+        #[cfg(windows)]
+        if self.tab != Tab::XBrowser {
+            if let Some(webview) = &self.x_webview {
+                let _ = webview.set_visible(false);
+            }
+        }
 
         egui::TopBottomPanel::top("main_tabs")
             .frame(egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(8.0))
@@ -157,6 +298,7 @@ impl eframe::App for PictureMobverApp {
                     ui.selectable_value(&mut self.tab, Tab::Gallery, "Gallery Browser");
                     ui.selectable_value(&mut self.tab, Tab::Downloads, "Downloads");
                     ui.selectable_value(&mut self.tab, Tab::Compressor, "Compressor");
+                    ui.selectable_value(&mut self.tab, Tab::XBrowser, "X Browser");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Settings").clicked() {
                             self.settings_open = true;
@@ -208,6 +350,7 @@ impl eframe::App for PictureMobverApp {
                 Tab::Gallery => self.gallery_ui(ctx, ui),
                 Tab::Downloads => self.downloads_ui(ctx, ui),
                 Tab::Compressor => self.compressor.ui(ui, ctx),
+                Tab::XBrowser => self.x_browser_ui(ui, frame),
             });
 
         self.settings_ui(ctx);
