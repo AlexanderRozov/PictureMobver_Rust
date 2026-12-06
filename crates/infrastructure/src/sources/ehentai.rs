@@ -6,7 +6,7 @@ use picturemobver_core::models::{GalleryPost, GallerySearchPage, GallerySearchRe
 use regex::Regex;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 use url::Url;
