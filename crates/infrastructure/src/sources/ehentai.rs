@@ -72,7 +72,7 @@ impl EHentaiGalleryProvider {
                 expected_count,
                 ..ViewerGalleryCache::default()
             };
-            Self::append_viewer_image_pages(&mut cache, &html)?;
+            self.append_viewer_image_pages(&mut cache, &html)?;
             cache.next_gallery_page_url = Self::next_gallery_page_url(&html, &self.http.base_url)?;
             cache.complete = cache.next_gallery_page_url.is_none();
             caches.insert(key.clone(), cache);
@@ -85,7 +85,7 @@ impl EHentaiGalleryProvider {
                 break;
             };
             let html = self.http.get_text(&next_url)?;
-            Self::append_viewer_image_pages(cache, &html)?;
+            self.append_viewer_image_pages(cache, &html)?;
             cache.next_gallery_page_url = Self::next_gallery_page_url(&html, &self.http.base_url)?;
             if cache.next_gallery_page_url.is_none() {
                 cache.complete = true;
@@ -98,12 +98,13 @@ impl EHentaiGalleryProvider {
         Ok(())
     }
 
-    fn append_viewer_image_pages(cache: &mut ViewerGalleryCache, html: &str) -> Result<(), String> {
+    fn append_viewer_image_pages(&self, cache: &mut ViewerGalleryCache, html: &str) -> Result<(), String> {
         let link_re = Regex::new(
             r#"(?is)href=["'](?<url>(?:(?:https?:)?//[^"']+)?/s/[^"']+)["']"#,
         ).map_err(|error| error.to_string())?;
         for captures in link_re.captures_iter(html) {
             let value = html_decode(captures.name("url").unwrap().as_str());
+            let value = self.resolve_site_page(&value)?.to_string();
             if !cache.image_page_urls.iter().any(|url| url.eq_ignore_ascii_case(&value)) {
                 cache.image_page_urls.push(value);
             }
