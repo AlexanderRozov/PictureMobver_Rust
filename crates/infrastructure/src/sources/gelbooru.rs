@@ -593,6 +593,31 @@ impl GallerySourceProvider for GelbooruGalleryProvider {
         Ok(result)
     }
 
+    fn open_viewer_read(
+        &self,
+        post: &GalleryPost,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, String> {
+        match self.open_read_limited(&post.file_url, max_bytes) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) if error.contains("404") => {
+                let mut failures = vec![format!("indexed URL: {error}")];
+                for candidate in self.resolve_original_media_urls(post)? {
+                    match self.open_read_limited(&candidate, max_bytes) {
+                        Ok(bytes) => return Ok(bytes),
+                        Err(candidate_error) => failures.push(format!("{candidate}: {candidate_error}")),
+                    }
+                }
+                Err(format!(
+                    "Gelbooru post #{}: original image could not be resolved. {}",
+                    post.id,
+                    failures.join("; ")
+                ))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn open_read(&self, media_url: &str) -> Result<Vec<u8>, String> {
         self.http
             .read_media(media_url, Some(self.html_base.as_str()), 512 * 1024 * 1024)
