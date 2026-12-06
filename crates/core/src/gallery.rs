@@ -107,6 +107,10 @@ pub trait GallerySourceProvider: Send + Sync {
             post.is_sample,
         )
     }
+    /// Directory-based providers override this to distinguish complete archives from partial folders.
+    fn is_download_directory_complete(&self, _post: &GalleryPost, directory: &Path) -> bool {
+        directory.is_dir()
+    }
 
     /// Optional capability for sources whose "post" is a container (E-Hentai).
     fn download_single_image(
