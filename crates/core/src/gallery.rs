@@ -153,7 +153,11 @@ pub trait GallerySourceProvider: Send + Sync {
         if cancelled() {
             return Err("Paused.".into());
         }
-        self.download_with_progress(post, destination_directory, progress)
+        if self.supports_resumable_transfer() {
+            self.download_resumable(post, destination_directory, progress)
+        } else {
+            self.download_with_progress(post, destination_directory, progress)
+        }
     }
 
     /// Applies provider-specific credentials (Rule34 API key/user id).
