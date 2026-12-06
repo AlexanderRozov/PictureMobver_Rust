@@ -642,6 +642,33 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
     fn get_download_file_name(&self, post: &GalleryPost) -> String {
         format!("e-hentai_{}", post.id)
     }
+    fn is_download_directory_complete(&self, post: &GalleryPost, directory: &Path) -> bool {
+        let Some(parent) = directory.parent() else { return false; };
+        let manifest = parent.join(format!("e-hentai_{}.manifest.txt", post.id));
+        let Ok(contents) = std::fs::read_to_string(manifest) else { return false; };
+        let values: HashMap<&str, &str> = contents.lines()
+            .filter_map(|line| line.split_once('='))
+            .collect();
+        if values.get("completed").copied() != Some("true") {
+            return false;
+        }
+        let expected = values.get("expected_images")
+            .and_then(|value| value.parse::<usize>().ok());
+        let Ok(entries) = std::fs::read_dir(directory) else { return false; };
+        let image_count = entries.flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let stem = path.file_stem()?.to_string_lossy();
+                let extension = path.extension()?.to_string_lossy();
+                let numbered = stem.chars().all(|ch| ch.is_ascii_digit());
+                let image_extension = matches!(extension.to_ascii_lowercase().as_str(),
+                    "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "avif");
+                let non_empty = path.metadata().map(|meta| meta.len() > 0).unwrap_or(false);
+                (numbered && image_extension && non_empty).then_some(path)
+            })
+            .count();
+        image_count > 0 && expected.map(|count| count == image_count).unwrap_or(true)
+    }
 
     fn base_url(&self) -> &str {
         self.http.base_url.as_str()
