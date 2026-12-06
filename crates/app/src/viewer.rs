@@ -33,6 +33,11 @@ pub struct ViewerState {
     pub animated: bool,
     pub original_bytes: Option<Vec<u8>>,
     pub output_format: String,
+    pub sequential_active: bool,
+    pub sequential_paused: bool,
+    pub sequential_saved: usize,
+    pub sequential_failed: usize,
+    pub sequential_processed_index: Option<usize>,
 }
 
 impl ViewerState {
@@ -54,6 +59,11 @@ impl ViewerState {
             animated: false,
             original_bytes: None,
             output_format: "Original".into(),
+            sequential_active: false,
+            sequential_paused: false,
+            sequential_saved: 0,
+            sequential_failed: 0,
+            sequential_processed_index: None,
         }
     }
 
@@ -104,6 +114,20 @@ impl ViewerState {
         self.load_current(ctx);
     }
 
+    pub fn start_sequential(&mut self) {
+        self.sequential_active = true;
+        self.sequential_paused = false;
+        self.sequential_saved = 0;
+        self.sequential_failed = 0;
+        self.sequential_processed_index = None;
+    }
+
+    pub fn stop_sequential(&mut self) {
+        self.sequential_active = false;
+        self.sequential_paused = false;
+        self.sequential_processed_index = None;
+    }
+
     pub fn load_current(&mut self, _ctx: &egui::Context) {
         let Some(item) = self.items.get(self.index) else {
             return;
@@ -114,6 +138,7 @@ impl ViewerState {
         self.frames.clear();
         self.original_bytes = None;
         self.output_format = "Original".into();
+        self.sequential_processed_index = None;
         self.frame_index = 0;
         self.error = None;
         self.zoom = 1.0;
@@ -211,6 +236,47 @@ impl ViewerState {
 impl PictureMobverApp {
     pub fn viewer_ui(&mut self, ctx: &egui::Context) {
         self.viewer.drain(ctx);
+        if self.viewer.sequential_active && !self.viewer.sequential_paused {
+            let index = self.viewer.index;
+            if self.viewer.sequential_processed_index != Some(index) {
+                if self.viewer.original_bytes.is_some() {
+                    self.viewer.sequential_processed_index = Some(index);
+                    let result = self.gallery.destination.as_ref()
+                        .ok_or_else(|| "Select a destination folder before starting sequential loading".to_string())
+                        .and_then(|destination| save_viewer_image_sequential(&self.viewer, destination));
+                    match result {
+                        Ok(()) => self.viewer.sequential_saved += 1,
+                        Err(error) => {
+                            self.viewer.sequential_failed += 1;
+                            self.viewer.error = Some(format!("Sequential save failed: {error}"));
+                        }
+                    }
+                    if index + 1 < self.viewer.items.len() {
+                        self.viewer.index += 1;
+                        self.viewer.load_current(ctx);
+                    } else {
+                        self.viewer.stop_sequential();
+                        self.status = format!(
+                            "Sequential gallery loading finished: {} saved, {} failed",
+                            self.viewer.sequential_saved, self.viewer.sequential_failed
+                        );
+                    }
+                } else if self.viewer.error.is_some() {
+                    self.viewer.sequential_processed_index = Some(index);
+                    self.viewer.sequential_failed += 1;
+                    if index + 1 < self.viewer.items.len() {
+                        self.viewer.index += 1;
+                        self.viewer.load_current(ctx);
+                    } else {
+                        self.viewer.stop_sequential();
+                        self.status = format!(
+                            "Sequential gallery loading finished: {} saved, {} failed",
+                            self.viewer.sequential_saved, self.viewer.sequential_failed
+                        );
+                    }
+                }
+            }
+        }
         if !self.viewer.open {
             return;
         }
@@ -253,6 +319,24 @@ impl PictureMobverApp {
                         self.viewer.fit_on_load = true;
                     }
                     ui.separator();
+                    if self.viewer.sequential_active {
+                        ui.label(format!(
+                            "Sequential: {} saved · {} failed · {}/{}",
+                            self.viewer.sequential_saved,
+                            self.viewer.sequential_failed,
+                            self.viewer.index + 1,
+                            self.viewer.items.len()
+                        ));
+                        if ui.button(if self.viewer.sequential_paused { "Resume" } else { "Pause" }).clicked() {
+                            self.viewer.sequential_paused = !self.viewer.sequential_paused;
+                            if !self.viewer.sequential_paused {
+                                self.viewer.sequential_processed_index = None;
+                            }
+                        }
+                        if ui.button("Stop sequential").clicked() {
+                            self.viewer.stop_sequential();
+                        }
+                    }
                     egui::ComboBox::from_id_salt("viewer-save-format")
                         .selected_text(if self.viewer.animated { "Original (animated)" } else { &self.viewer.output_format })
                         .show_ui(ui, |ui| {
@@ -377,6 +461,54 @@ fn file_item(path: PathBuf) -> ViewerItem {
         source: LoadSource::File(path.clone()),
         key: path.to_string_lossy().into_owned(),
     }
+}
+
+
+fn save_viewer_image_sequential(viewer: &ViewerState, destination: &std::path::Path) -> Result<(), String> {
+    use image::{DynamicImage, ImageFormat};
+    use std::io::Cursor;
+
+    let bytes = viewer.original_bytes.as_ref().ok_or("Image data is not loaded")?;
+    let detected = image::guess_format(bytes).map_err(|error| error.to_string())?;
+    let format_name = if viewer.animated { "Original" } else { viewer.output_format.as_str() };
+    let (extension, output) = match format_name {
+        "Original" => {
+            let extension = match detected {
+                ImageFormat::Png => "png",
+                ImageFormat::Jpeg => "jpg",
+                ImageFormat::Gif => "gif",
+                ImageFormat::WebP => "webp",
+                ImageFormat::Bmp => "bmp",
+                ImageFormat::Tiff => "tiff",
+                _ => "img",
+            };
+            (extension, bytes.clone())
+        }
+        "PNG" | "JPEG" | "WebP" => {
+            let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+            let (extension, format) = match format_name {
+                "PNG" => ("png", ImageFormat::Png),
+                "JPEG" => ("jpg", ImageFormat::Jpeg),
+                _ => ("webp", ImageFormat::WebP),
+            };
+            let mut cursor = Cursor::new(Vec::new());
+            match format {
+                ImageFormat::Jpeg => DynamicImage::ImageRgb8(image.to_rgb8())
+                    .write_to(&mut cursor, format)
+                    .map_err(|error| error.to_string())?,
+                _ => image.write_to(&mut cursor, format).map_err(|error| error.to_string())?,
+            }
+            (extension, cursor.into_inner())
+        }
+        _ => return Err("Unsupported output format".into()),
+    };
+
+    let key = viewer.items.get(viewer.index).map(|item| item.key.as_str()).unwrap_or("image");
+    let safe_name: String = key.chars().map(|ch| {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' }
+    }).collect();
+    let path = destination.join(format!("{safe_name}.{extension}"));
+    std::fs::write(path, output).map_err(|error| error.to_string())
 }
 
 fn save_viewer_image(viewer: &ViewerState, destination: &std::path::Path, save_as: bool) -> Result<(), String> {
