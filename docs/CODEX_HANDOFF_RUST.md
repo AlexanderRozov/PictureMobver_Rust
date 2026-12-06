@@ -145,7 +145,7 @@ Diagnostic log:
 ## 11. Current known work / open issues
 
 - X WebView2 collector and batch downloader are under active development; verify actual end-to-end download behavior rather than treating successful scrolling as success.
-- Viewer Save/Crop is a planned parity feature and must use the loaded source bytes, not a fresh provider request.
+- Viewer Save is implemented in the viewer: it retains original encoded bytes, supports configured destination and Save As, and offers Original/PNG/JPEG/WebP for static images. Animated GIF/WebP are saved from original bytes without re-encoding. Crop is intentionally deferred.
 - Rust regex panic fixes are being applied to E-Hentai and Gelbooru patterns that used unsupported look-around.
 - Keep this list current as work is completed. Do not state that a feature is complete based only on UI controls being present.
 
