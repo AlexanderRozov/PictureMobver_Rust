@@ -50,6 +50,21 @@ pub trait GallerySourceProvider: Send + Sync {
     fn open_viewer_read(&self, post: &GalleryPost, max_bytes: usize) -> Result<Vec<u8>, String> {
         self.open_read_limited(&post.file_url, max_bytes)
     }
+    /// Returns the number of individual images in a gallery/container when known.
+    fn viewer_media_count(&self, _post: &GalleryPost) -> Result<Option<usize>, String> {
+        Ok(Some(1))
+    }
+
+    /// Opens one indexed image from a gallery/container. Single-image providers use index zero.
+    fn open_viewer_read_at(
+        &self, post: &GalleryPost, media_index: usize, max_bytes: usize,
+    ) -> Result<Vec<u8>, String> {
+        if media_index == 0 {
+            self.open_viewer_read(post, max_bytes)
+        } else {
+            Err("This gallery source exposes one viewer image per post.".into())
+        }
+    }
 
     /// Returns alternate original URLs to try after the indexed URL fails with 404.
     fn resolve_original_media_urls(&self, _post: &GalleryPost) -> Result<Vec<String>, String> {
