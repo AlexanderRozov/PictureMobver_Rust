@@ -126,6 +126,20 @@ impl RetouchState {
                         self.result_texture = Some(texture);
                     }
                 }
+                LoadedKind::ViewerStatic { preview, .. } => {
+                    let texture = util::texture_from_preview(
+                        ctx,
+                        format!("retouch-{}", loaded.key),
+                        &preview,
+                    );
+                    if is_source {
+                        self.texture = Some(texture);
+                        self.loading = false;
+                        self.load_error = None;
+                    } else if is_result {
+                        self.result_texture = Some(texture);
+                    }
+                }
                 LoadedKind::Animated { frames, .. } => {
                     if let Some((preview, _)) = frames.into_iter().next() {
                         let texture = util::texture_from_preview(
