@@ -174,11 +174,13 @@ fn process(request: LoadRequest) -> LoadedImage {
                 Err(error) => LoadedImage {
                     key,
                     kind: LoadedKind::Error(error),
+                    media_count: None,
                 },
             },
             Err(error) => LoadedImage {
                 key,
                 kind: LoadedKind::Error(error),
+                media_count: None,
             },
         },
     }
