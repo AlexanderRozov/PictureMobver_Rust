@@ -142,6 +142,19 @@ pub trait GallerySourceProvider: Send + Sync {
     ) -> Result<PathBuf, String> {
         self.download(post, destination_directory)
     }
+    /// Allows long-running container downloads to stop safely at provider-defined checkpoints.
+    fn download_with_progress_cancellable(
+        &self,
+        post: &GalleryPost,
+        destination_directory: &Path,
+        progress: Option<&mut dyn FnMut(DownloadProgress)>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<PathBuf, String> {
+        if cancelled() {
+            return Err("Paused.".into());
+        }
+        self.download_with_progress(post, destination_directory, progress)
+    }
 
     /// Applies provider-specific credentials (Rule34 API key/user id).
     fn set_credentials(&self, _api_key: Option<String>, _user_id: Option<String>) {}
