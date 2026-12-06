@@ -407,8 +407,8 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
         ).map_err(|error| error.to_string())?;
         let mut seen_image_pages = HashSet::new();
         let mut seen_gallery_pages = HashSet::new();
-        let manifest_path = gallery_directory.join("manifest.txt");
-        let manifest_temp = gallery_directory.join("manifest.txt.tmp");
+        let manifest_path = destination_directory.join(format!("e-hentai_{}.manifest.txt", post.id));
+        let manifest_temp = destination_directory.join(format!("e-hentai_{}.manifest.txt.tmp", post.id));
         let started = std::time::Instant::now();
         let mut total_bytes = 0i64;
         let mut image_index = 0usize;
