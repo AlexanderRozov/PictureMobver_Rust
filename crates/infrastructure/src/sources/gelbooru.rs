@@ -679,7 +679,7 @@ impl GallerySourceProvider for GelbooruGalleryProvider {
             Err(error) if error.starts_with("HTTP 404") => return Ok(candidates),
             Err(error) => return Err(error),
         };
-        let element_re = re(r#"(?is)<(?:a|img)\b(?=[^>]*\bid=["']image["'])[^>]*>"#);
+        let element_re = re(r#"(?is)<(?:a|img)\b[^>]*\bid=["']image["'][^>]*>"#);
         let mut elements: Vec<String> = element_re
             .find_iter(&html)
             .map(|value| value.as_str().to_string())
@@ -688,7 +688,7 @@ impl GallerySourceProvider for GelbooruGalleryProvider {
             .first()
             .is_some_and(|value| value.to_ascii_lowercase().starts_with("<a"))
         {
-            if let Some(container) = re(r#"(?is)<a\b(?=[^>]*\bid=["']image["'])[^>]*>.*?</a>"#)
+            if let Some(container) = re(r#"(?is)<a\b[^>]*\bid=["']image["'][^>]*>.*?</a>"#)
                 .find(&html)
             {
                 if let Some(image) = re(r#"(?is)<img\b[^>]*>"#).find(container.as_str()) {
