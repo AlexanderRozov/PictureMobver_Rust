@@ -321,14 +321,14 @@ impl PictureMobverApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(self.viewer.index > 0, egui::Button::new("◀ Previous"))
+                        .add_enabled(!self.viewer.sequential_active && self.viewer.index > 0, egui::Button::new("◀ Previous"))
                         .clicked()
                     {
                         self.viewer.previous(ctx);
                     }
                     if ui
                         .add_enabled(
-                            self.viewer.index + 1 < self.viewer.items.len(),
+                            !self.viewer.sequential_active && self.viewer.index + 1 < self.viewer.items.len(),
                             egui::Button::new("Next ▶"),
                         )
                         .clicked()
@@ -454,7 +454,7 @@ impl PictureMobverApp {
             self.viewer.frames.clear();
         }
 
-        if self.viewer.open && !ctx.wants_keyboard_input() {
+        if self.viewer.open && !self.viewer.sequential_active && !ctx.wants_keyboard_input() {
             if ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
                 self.viewer.previous(ctx);
             }
