@@ -120,6 +120,15 @@ Sequential loading is a strict state machine:
 A rejected bounded-queue request is backpressure, not a load failure: retry it. Polling must request repaint while waiting. Stale results must never complete the current item. Pause preserves the current item; Stop prevents further advances. Never run this workflow through the download slots.
 
 
+
+E-Hentai archive download details (keep these invariants):
+- The persistent queue contains one durable item per gallery, not one item per image. The provider streams gallery-list pages and downloads each image sequentially; it must not first allocate a Vec of all image-page URLs.
+- The image directory contains only numbered image files. The checkpoint manifest is a sibling file beside the directory (e-hentai_<gallery-id>.manifest.txt), never inside the returned image directory, because callers and tests treat that directory as media-only.
+- Completed numbered files are verified and skipped on retry. Each current image is written to a .part file and atomically renamed only after a non-empty successful transfer. An interrupted .part is overwritten on retry; completed images are not fetched again.
+- The manifest is atomically replaced after each image and records gallery identity, expected count when available, processed index, current listing page and completion. The SQLite queue row remains Pending until the entire gallery is complete, so process crashes naturally retry the gallery and resume from its completed files.
+- Queue pause must be checked between images and during chunked media reads. A cancelled archive returns to Pending, not Failed. Never hold a gallery worker slot while sleeping for rate-limit backoff.
+- Sequential viewer mode opens one indexed /s/ image page at a time through provider.open_viewer_read_at; it does not create one queue item per page or prefetch all image bytes. It saves a distinct numbered output for each page and then advances to the next gallery.
+
 Multi-image containers need one further provider capability before broad rollout: enumerate stable viewer media items from a gallery/project (for example, each E-Hentai /s/ page), then resolve each item to its current media URL only when it is opened. A direct H@H image URL is temporary and must not be persisted as the identity of the item. Keep archive retrieval, page enumeration, and per-image media reads as separate operations. The current E-Hentai viewer resolver opens the first individual image only; full per-gallery page enumeration is a follow-up and must not be described as complete.
 
 Target cross-site model: GalleryPost (search result/container) -> provider EnumerateViewerMedia(post) -> stable GalleryMediaItem list -> provider OpenViewerMedia(item) -> encoded bytes -> shared viewer/save pipeline. A normal booru post returns one media item; a portfolio project may return multiple attachments; a gallery host may return hundreds or thousands of pages. Pagination must be bounded and streamed/batched, never materialize every full-size image in memory.
