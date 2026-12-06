@@ -180,6 +180,8 @@ impl ViewerState {
                     self.error = None;
                 }
                 LoadedKind::Animated { frames, original_bytes, .. } => {
+                    self.load_pending = false;
+                    self.load_request_queued = false;
                     self.original_bytes = Some(original_bytes);
                     self.frames = frames
                         .into_iter()
