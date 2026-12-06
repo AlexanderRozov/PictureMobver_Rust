@@ -656,6 +656,8 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
         }
         let expected = values.get("expected_images")
             .and_then(|value| value.parse::<usize>().ok());
+        let processed = values.get("processed_images")
+            .and_then(|value| value.parse::<usize>().ok());
         let Ok(entries) = std::fs::read_dir(directory) else { return false; };
         let image_count = entries.flatten()
             .filter_map(|entry| {
@@ -669,7 +671,9 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
                 (numbered && image_extension && non_empty).then_some(path)
             })
             .count();
-        image_count > 0 && expected.map(|count| count == image_count).unwrap_or(true)
+        image_count > 0 &&
+            processed.map(|count| count == image_count).unwrap_or(false) &&
+            expected.map(|count| count == image_count).unwrap_or(true)
     }
 
     fn base_url(&self) -> &str {
