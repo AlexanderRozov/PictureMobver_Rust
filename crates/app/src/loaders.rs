@@ -47,10 +47,12 @@ pub struct LoadedImage {
 
 pub enum LoadedKind {
     Preview(ImagePreview),
+    ViewerStatic { preview: ImagePreview, original_bytes: Vec<u8> },
     Animated {
         width: u32,
         height: u32,
         frames: Vec<(ImagePreview, u32)>,
+        original_bytes: Vec<u8>,
     },
     Raw(RawImage),
     Error(String),
@@ -232,10 +234,11 @@ fn decode_viewer(bytes: &[u8], max_width: u32, max_height: u32) -> Result<Loaded
             width: target_width,
             height: target_height,
             frames,
+            original_bytes: bytes.to_vec(),
         });
     }
     let preview = decode_preview(bytes, max_width, max_height)?;
-    Ok(LoadedKind::Preview(preview))
+    Ok(LoadedKind::ViewerStatic { preview, original_bytes: bytes.to_vec() })
 }
 
 fn decode_raw(bytes: &[u8]) -> Result<RawImage, String> {
