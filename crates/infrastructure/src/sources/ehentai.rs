@@ -201,7 +201,6 @@ impl EHentaiGalleryProvider {
         let next_page_re = Regex::new(
             r#"(?is)<a\b[^>]*\bid=["']unext["'][^>]*\bhref=["'](?<url>[^"']+)["']"#,
         ).map_err(|error| error.to_string())?;
-        let mut seen_image_pages = HashSet::new();
         let mut seen_gallery_pages = HashSet::new();
         let manifest_path = destination_directory.join(format!("e-hentai_{}.manifest.txt", post.id));
         let manifest_temp = destination_directory.join(format!("e-hentai_{}.manifest.txt.tmp", post.id));
@@ -215,11 +214,12 @@ impl EHentaiGalleryProvider {
                 return Err("E-Hentai gallery pagination returned a repeated page URL.".into());
             }
 
+            let mut seen_image_pages_on_page = HashSet::new();
             for captures in image_link_re.captures_iter(&page_html) {
                 if cancelled() { return Err("Paused.".into()); }
                 let raw_url = html_decode(captures.name("url").unwrap().as_str());
                 let image_page_url = self.resolve_site_page(&raw_url)?.to_string();
-                if !seen_image_pages.insert(image_page_url.to_ascii_lowercase()) {
+                if !seen_image_pages_on_page.insert(image_page_url.to_ascii_lowercase()) {
                     continue;
                 }
 
