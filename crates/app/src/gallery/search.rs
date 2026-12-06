@@ -261,3 +261,220 @@ pub(super) fn fetch_gallery_page(
     }
     Err(last_error)
 }
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Clone, Copy)]
+    enum MockKind {
+        EmptyAfterFirstPage,
+        GelbooruWindow,
+        DuplicateAcrossPages,
+    }
+
+    struct MockProvider {
+        kind: MockKind,
+        source: &'static str,
+        queries: Mutex<Vec<String>>,
+    }
+
+    fn post(id: i64) -> GalleryPost {
+        GalleryPost {
+            source_id: "mock".into(),
+            id,
+            preview_url: format!("https://example.test/{id}.jpg"),
+            file_url: format!("https://example.test/{id}.jpg"),
+            tags: vec!["test".into()],
+            width: Some(100),
+            height: Some(100),
+            file_size: Some(1024),
+            rating: Some("s".into()),
+            file_extension: ".jpg".into(),
+            sample_url: None,
+            is_sample: false,
+        }
+    }
+
+    fn empty_page(page: u32) -> GallerySearchPage {
+        GallerySearchPage {
+            posts: Vec::new(),
+            page,
+            has_more: false,
+            total_count: None,
+            is_total_count_exact: false,
+            total_pages: None,
+        }
+    }
+
+    impl MockProvider {
+        fn new(kind: MockKind) -> Self {
+            let source = match kind {
+                MockKind::GelbooruWindow => "gelbooru",
+                _ => "mock",
+            };
+            Self {
+                kind,
+                source,
+                queries: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn queries(&self) -> Vec<String> {
+            self.queries.lock().unwrap().clone()
+        }
+
+        fn page(&self, request: &GallerySearchRequest) -> GallerySearchPage {
+            self.queries.lock().unwrap().push(request.tags.clone());
+            match self.kind {
+                MockKind::EmptyAfterFirstPage => {
+                    if request.page == 1 {
+                        GallerySearchPage {
+                            posts: vec![post(1)],
+                            page: 1,
+                            has_more: true,
+                            total_count: None,
+                            is_total_count_exact: false,
+                            total_pages: None,
+                        }
+                    } else {
+                        empty_page(request.page)
+                    }
+                }
+                MockKind::GelbooruWindow => {
+                    let has_id_term = request
+                        .tags
+                        .split_whitespace()
+                        .any(|term| term.to_ascii_lowercase().starts_with("id:"));
+                    if has_id_term || request.page > 42 {
+                        empty_page(request.page)
+                    } else {
+                        let start = 100_000 - ((request.page as i64 - 1) * 200);
+                        let posts = (0..200).map(|i| post(start - i)).collect();
+                        GallerySearchPage {
+                            posts,
+                            page: request.page,
+                            has_more: true,
+                            total_count: None,
+                            is_total_count_exact: false,
+                            total_pages: None,
+                        }
+                    }
+                }
+                MockKind::DuplicateAcrossPages => match request.page {
+                    1 => GallerySearchPage {
+                        posts: vec![post(10), post(9)],
+                        page: 1,
+                        has_more: true,
+                        total_count: None,
+                        is_total_count_exact: false,
+                        total_pages: None,
+                    },
+                    2 => GallerySearchPage {
+                        posts: vec![post(9), post(8)],
+                        page: 2,
+                        has_more: true,
+                        total_count: None,
+                        is_total_count_exact: false,
+                        total_pages: None,
+                    },
+                    _ => empty_page(request.page),
+                },
+            }
+        }
+    }
+
+    impl GallerySourceProvider for MockProvider {
+        fn source_id(&self) -> &str {
+            self.source
+        }
+
+        fn display_name(&self) -> &str {
+            "Mock"
+        }
+
+        fn search(&self, request: &GallerySearchRequest) -> Result<GallerySearchPage, String> {
+            Ok(self.page(request))
+        }
+
+        fn suggest_tags(&self, _prefix: &str) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+
+        fn open_read(&self, _media_url: &str) -> Result<Vec<u8>, String> {
+            Err("not supported".into())
+        }
+
+        fn download(
+            &self,
+            _post: &GalleryPost,
+            _destination_directory: &std::path::Path,
+        ) -> Result<PathBuf, String> {
+            Err("not supported".into())
+        }
+    }
+
+    fn run(mock: &MockProvider, query: &str) -> Vec<SearchEvent> {
+        let (tx, rx) = unbounded();
+        let cancel = AtomicBool::new(false);
+        run_provider_search(mock, query, 200, &[], &tx, &cancel, mock.source_id());
+        drop(tx);
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
+    fn posts_in(events: &[SearchEvent]) -> Vec<GalleryPost> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                SearchEvent::Page { page, .. } => Some(page.posts.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn stops_at_the_first_empty_page() {
+        let mock = MockProvider::new(MockKind::EmptyAfterFirstPage);
+        let events = run(&mock, "test");
+        let page_events = events
+            .iter()
+            .filter(|event| matches!(event, SearchEvent::Page { .. }))
+            .count();
+        assert_eq!(page_events, 2, "the empty page must stop the scan");
+    }
+
+    #[test]
+    fn gelbooru_continues_by_id_after_the_search_window() {
+        let mock = MockProvider::new(MockKind::GelbooruWindow);
+        let events = run(&mock, "blue_sky");
+        let queries = mock.queries();
+        assert!(
+            queries.iter().any(|query| query.contains("id:<")),
+            "expected an ID continuation query, got {queries:?}"
+        );
+        assert!(
+            queries[0].contains("sort:id:desc"),
+            "the first window must be sorted by descending ID"
+        );
+        let posts = posts_in(&events);
+        let unique: HashSet<i64> = posts.iter().map(|post| post.id).collect();
+        assert_eq!(posts.len(), unique.len(), "posts must not be duplicated");
+        assert_eq!(unique.len(), 42 * 200);
+    }
+
+    #[test]
+    fn drops_repeated_post_ids() {
+        let mock = MockProvider::new(MockKind::DuplicateAcrossPages);
+        let events = run(&mock, "test");
+        let posts = posts_in(&events);
+        let unique: HashSet<i64> = posts.iter().map(|post| post.id).collect();
+        assert_eq!(posts.len(), 3, "duplicate IDs should be dropped");
+        assert_eq!(unique.len(), 3);
+    }
+}
