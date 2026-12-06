@@ -423,10 +423,7 @@ impl PictureMobverApp {
                         if ui.button(if self.viewer.sequential_paused { "Resume" } else { "Pause" }).clicked() {
                             self.viewer.sequential_paused = !self.viewer.sequential_paused;
                         }
-                        if ui.button("Stop sequential").clicked() {
-                            self.viewer.stop_sequential();
-                        }
-                    }
+                     }
                     ui.add_enabled_ui(!self.viewer.sequential_active, |ui| {
                     egui::ComboBox::from_id_salt("viewer-save-format")
                         .selected_text(if self.viewer.animated { "Original (animated)" } else { &self.viewer.output_format })
