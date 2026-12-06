@@ -40,6 +40,7 @@ pub struct ViewerState {
     pub sequential_processed_index: Option<usize>,
     pub load_pending: bool,
     pub load_request_queued: bool,
+    pub sequential_ready_at: Option<Instant>,
 }
 
 impl ViewerState {
@@ -68,6 +69,7 @@ impl ViewerState {
             sequential_processed_index: None,
             load_pending: false,
             load_request_queued: false,
+            sequential_ready_at: None,
         }
     }
 
@@ -142,6 +144,7 @@ impl ViewerState {
         self.frames.clear();
         self.original_bytes = None;
         self.sequential_processed_index = None;
+        self.sequential_ready_at = None;
         self.frame_index = 0;
         self.error = None;
         self.zoom = 1.0;
@@ -167,6 +170,7 @@ impl ViewerState {
                     self.load_pending = false;
                     self.load_request_queued = false;
                     self.original_bytes = Some(original_bytes);
+                    if self.sequential_active { self.sequential_ready_at = Some(Instant::now()); }
                     self.animated = false;
                     self.texture = Some(util::texture_from_preview(ctx, format!("viewer-{}", loaded.key), &preview));
                     self.error = None;
@@ -183,6 +187,7 @@ impl ViewerState {
                     self.load_pending = false;
                     self.load_request_queued = false;
                     self.original_bytes = Some(original_bytes);
+                    if self.sequential_active { self.sequential_ready_at = Some(Instant::now()); }
                     self.frames = frames
                         .into_iter()
                         .enumerate()
@@ -264,6 +269,11 @@ impl PictureMobverApp {
                 ctx.request_repaint_after(Duration::from_millis(50));
             } else if self.viewer.sequential_processed_index != Some(index) {
                 if self.viewer.original_bytes.is_some() {
+                    let ready_at = self.viewer.sequential_ready_at.get_or_insert_with(Instant::now);
+                    let visible_for = ready_at.elapsed();
+                    if visible_for < Duration::from_millis(300) {
+                        ctx.request_repaint_after(Duration::from_millis(50));
+                    } else {
                     self.viewer.sequential_processed_index = Some(index);
                     let result = self.gallery.destination.as_ref()
                         .ok_or_else(|| "Select a destination folder before starting sequential loading".to_string())
@@ -282,6 +292,7 @@ impl PictureMobverApp {
                         self.viewer.stop_sequential();
                         self.status = format!("Sequential gallery loading finished: {} saved, {} failed",
                             self.viewer.sequential_saved, self.viewer.sequential_failed);
+                    }
                     }
                 } else if self.viewer.error.is_some() {
                     self.viewer.sequential_processed_index = Some(index);
