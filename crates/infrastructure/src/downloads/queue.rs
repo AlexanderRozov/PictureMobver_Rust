@@ -1072,7 +1072,7 @@ fn find_existing_downloaded_path(
         }
     }
     let gallery = item.destination_directory.join(&stem);
-    if gallery.is_dir() {
+    if gallery.is_dir() && provider.is_download_directory_complete(&item.post, &gallery) {
         return Some(gallery);
     }
     None
