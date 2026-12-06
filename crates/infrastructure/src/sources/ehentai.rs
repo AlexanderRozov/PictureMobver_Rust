@@ -226,6 +226,14 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
             .read_media(media_url, Some("https://e-hentai.org/"), 512 * 1024 * 1024)
     }
 
+    fn open_viewer_read(&self, post: &GalleryPost, max_bytes: usize) -> Result<Vec<u8>, String> {
+        let gallery_url = self.resolve_site_page(&post.file_url)?.to_string();
+        let gallery_html = self.http.get_text(&gallery_url)?;
+        let image_page = self.first_image_page(&gallery_html)?;
+        let image_uri = self.resolve_image_uri(&image_page)?;
+        self.http.read_media(image_uri.as_str(), Some(&image_page), max_bytes)
+    }
+
     fn open_read_limited(&self, media_url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
         self.http
             .read_media(media_url, Some("https://e-hentai.org/"), max_bytes)
