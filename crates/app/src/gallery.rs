@@ -1572,6 +1572,20 @@ impl PictureMobverApp {
                     }
                     if ui
                         .add_enabled(
+                            !self.gallery.searching && !self.gallery.posts.is_empty() && self.gallery.selected.is_some(),
+                            egui::Button::new("Sequential loading from gallery"),
+                        )
+                        .clicked()
+                    {
+                        if self.gallery.destination.is_none() {
+                            self.status = "Select a destination folder before sequential loading.".into();
+                        } else if let Some(index) = self.gallery.selected {
+                            self.viewer.open_gallery(&self.gallery, index, ctx);
+                            self.viewer.start_sequential();
+                        }
+                    }
+                    if ui
+                        .add_enabled(
                             !self.gallery.searching && !self.gallery.download_all.running,
                             egui::Button::new("Download all results"),
                         )
