@@ -142,26 +142,27 @@ fn process(request: LoadRequest) -> LoadedImage {
             max_width,
             max_height,
             max_bytes,
-        } => match read_source(&source, max_bytes) {
-            Ok(bytes) => match crate::loaders::decode_viewer(&bytes, max_width, max_height) {
-                Ok(kind) => {
-                    let media_count = match &source {
-                        LoadSource::GalleryPost(provider, post, _) => provider.viewer_media_count(post).ok().flatten(),
-                        _ => None,
-                    };
-                    LoadedImage { key, kind, media_count }
+        } => {
+            let media_count = match &source {
+                LoadSource::GalleryPost(provider, post, _) =>
+                    provider.viewer_media_count(post).ok().flatten(),
+                _ => None,
+            };
+            match read_source(&source, max_bytes) {
+                Ok(bytes) => match crate::loaders::decode_viewer(&bytes, max_width, max_height) {
+                    Ok(kind) => LoadedImage { key, kind, media_count },
+                    Err(error) => LoadedImage {
+                        key,
+                        kind: LoadedKind::Error(error),
+                        media_count,
+                    },
                 },
                 Err(error) => LoadedImage {
                     key,
                     kind: LoadedKind::Error(error),
-                    media_count: None,
+                    media_count,
                 },
-            },
-            Err(error) => LoadedImage {
-                key,
-                kind: LoadedKind::Error(error),
-                media_count: None,
-            },
+            }
         },
         LoadRequest::Raw { key, source } => match read_source(&source, 512 * 1024 * 1024) {
             Ok(bytes) => match decode_raw(&bytes) {
