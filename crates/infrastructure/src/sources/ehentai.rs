@@ -590,7 +590,9 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
                     .unwrap_or(false)
                     && !path
                         .extension()
-                        .map(|value| value.eq_ignore_ascii_case("part"))
+                        .map(|value| value.eq_ignore_ascii_case("part")
+                            || value.eq_ignore_ascii_case("tmp")
+                            || value.eq_ignore_ascii_case("txt"))
                         .unwrap_or(false)
                 {
                     return Ok(path);
