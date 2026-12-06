@@ -10,7 +10,7 @@ use std::sync::Arc;
 pub enum LoadSource {
     File(PathBuf),
     Remote(Arc<dyn GallerySourceProvider>, String),
-    GalleryPost(Arc<dyn GallerySourceProvider>, picturemobver_core::models::GalleryPost),
+    GalleryPost(Arc<dyn GallerySourceProvider>, picturemobver_core::models::GalleryPost, usize),
 }
 
 #[derive(Clone)]
@@ -44,6 +44,7 @@ pub struct RawImage {
 pub struct LoadedImage {
     pub key: String,
     pub kind: LoadedKind,
+    pub media_count: Option<usize>,
 }
 
 pub enum LoadedKind {
@@ -132,6 +133,7 @@ fn process(request: LoadRequest) -> LoadedImage {
             LoadedImage {
                 key,
                 kind: loaded.unwrap_or(LoadedKind::Error(last_error)),
+                media_count: None,
             }
         }
         LoadRequest::Viewer {
@@ -142,10 +144,17 @@ fn process(request: LoadRequest) -> LoadedImage {
             max_bytes,
         } => match read_source(&source, max_bytes) {
             Ok(bytes) => match crate::loaders::decode_viewer(&bytes, max_width, max_height) {
-                Ok(kind) => LoadedImage { key, kind },
+                Ok(kind) => {
+                    let media_count = match &source {
+                        LoadSource::GalleryPost(provider, post, _) => provider.viewer_media_count(post).ok().flatten(),
+                        _ => None,
+                    };
+                    LoadedImage { key, kind, media_count }
+                },
                 Err(error) => LoadedImage {
                     key,
                     kind: LoadedKind::Error(error),
+                    media_count: None,
                 },
             },
             Err(error) => LoadedImage {
@@ -158,6 +167,7 @@ fn process(request: LoadRequest) -> LoadedImage {
                 Ok(raw) => LoadedImage {
                     key,
                     kind: LoadedKind::Raw(raw),
+                    media_count: None,
                 },
                 Err(error) => LoadedImage {
                     key,
@@ -176,7 +186,7 @@ fn read_source(source: &LoadSource, max_bytes: usize) -> Result<Vec<u8>, String>
     let bytes = match source {
         LoadSource::File(path) => fs::read(path).map_err(|error| error.to_string())?,
         LoadSource::Remote(provider, url) => provider.open_read_limited(url, max_bytes)?,
-        LoadSource::GalleryPost(provider, post) => provider.open_viewer_read(post, max_bytes)?,
+        LoadSource::GalleryPost(provider, post, media_index) => provider.open_viewer_read_at(post, *media_index, max_bytes)?,
     };
     if bytes.len() > max_bytes {
         return Err(format!(
