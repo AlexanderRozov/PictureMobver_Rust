@@ -435,7 +435,7 @@ fn save_viewer_image(viewer: &ViewerState, destination: &std::path::Path, save_a
         };
         let mut cursor = Cursor::new(Vec::new());
         match format {
-            ImageFormat::Jpeg => DynamicImage::ImageRgba8(image.to_rgba8())
+            ImageFormat::Jpeg => DynamicImage::ImageRgb8(image.to_rgb8())
                 .write_to(&mut cursor, format)
                 .map_err(|error| error.to_string())?,
             _ => image.write_to(&mut cursor, format).map_err(|error| error.to_string())?,
