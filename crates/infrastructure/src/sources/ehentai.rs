@@ -166,7 +166,7 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
             if let Some(image) = image_re.find(row) {
                 for attribute in ["data-src", "src"] {
                     let pattern = format!(
-                        r#"(?is)(?<![\w-]){attribute}\s*=\s*["'](?<url>[^"']+)["']"#
+                        r#"(?is)(?:^|\s){attribute}\s*=\s*["'](?<url>[^"']+)["']"#
                     );
                     if let Some(captures) = Regex::new(&pattern).unwrap().captures(image.as_str()) {
                         let candidate = html_decode(captures.name("url").unwrap().as_str())
