@@ -45,6 +45,12 @@ pub trait GallerySourceProvider: Send + Sync {
         self.open_read(media_url)
     }
 
+    /// Resolves a gallery post/container into the actual image bytes shown in the viewer.
+    /// Providers backed by HTML pages (for example E-Hentai) override this method.
+    fn open_viewer_read(&self, post: &GalleryPost, max_bytes: usize) -> Result<Vec<u8>, String> {
+        self.open_read_limited(&post.file_url, max_bytes)
+    }
+
     /// Returns alternate original URLs to try after the indexed URL fails with 404.
     fn resolve_original_media_urls(&self, _post: &GalleryPost) -> Result<Vec<String>, String> {
         Ok(Vec::new())
