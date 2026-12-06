@@ -73,6 +73,26 @@ impl EHentaiGalleryProvider {
     }
 }
 
+fn write_ehentai_checkpoint(
+    temporary: &Path,
+    destination: &Path,
+    gallery_id: i64,
+    last_gallery_page: &str,
+    expected_count: Option<usize>,
+    processed_count: usize,
+    completed: bool,
+) -> Result<(), String> {
+    let contents = format!(
+        "source=e-hentai\ngallery_id={gallery_id}\nexpected_images={}\nprocessed_images={processed_count}\nlast_gallery_page={last_gallery_page}\ncompleted={completed}\n",
+        expected_count.map(|value| value.to_string()).unwrap_or_else(|| "unknown".into())
+    );
+    std::fs::write(temporary, contents).map_err(|error| error.to_string())?;
+    if destination.exists() {
+        std::fs::remove_file(destination).map_err(|error| error.to_string())?;
+    }
+    std::fs::rename(temporary, destination).map_err(|error| error.to_string())
+}
+
 impl GallerySourceProvider for EHentaiGalleryProvider {
     fn source_id(&self) -> &str {
         "e-hentai"
@@ -263,75 +283,83 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
         destination_directory: &Path,
         mut progress: Option<&mut dyn FnMut(DownloadProgress)>,
     ) -> Result<PathBuf, String> {
+        use std::collections::HashSet;
+        use std::io::Read;
+
         let gallery_directory = destination_directory.join(format!("e-hentai_{}", post.id));
         std::fs::create_dir_all(&gallery_directory).map_err(|error| error.to_string())?;
-        let gallery_url = self.resolve_site_page(&post.file_url)?.to_string();
-        let first_page = self.http.get_text(&gallery_url)?;
-        let count_re = Regex::new(r"(?i)>(?<count>[0-9,]+) pages?<").unwrap();
+        let mut gallery_url = self.resolve_site_page(&post.file_url)?.to_string();
+        let mut page_html = self.http.get_text(&gallery_url)?;
+        let count_re = Regex::new(r"(?i)>(?<count>[0-9,]+) pages?<")
+            .map_err(|error| error.to_string())?;
         let expected_count = count_re
-            .captures(&first_page)
+            .captures(&page_html)
             .and_then(|captures| captures.name("count"))
-            .and_then(|value| value.as_str().replace(',', "").parse::<usize>().ok())
-            .unwrap_or(usize::MAX);
+            .and_then(|value| value.as_str().replace(',', "").parse::<usize>().ok());
 
-        let link_re = Regex::new(
-            r#"(?is)href=["'](?<url>(?:(?:https?:)?//[^"']+)?/s/[^"']+)"#,
-        )
-        .unwrap();
-        let mut image_page_urls: Vec<String> = Vec::new();
-        for gallery_page in 0..1000usize {
-            if image_page_urls.len() >= expected_count {
-                break;
-            }
-            let page_html = if gallery_page == 0 {
-                first_page.clone()
-            } else {
-                self.http.get_text(&format!(
-                    "{}/?p={gallery_page}",
-                    gallery_url.trim_end_matches('/')
-                ))?
-            };
-            let previous_count = image_page_urls.len();
-            for captures in link_re.captures_iter(&page_html) {
-                let url = self
-                    .resolve_site_page(&html_decode(captures.name("url").unwrap().as_str()))?
-                    .to_string();
-                if !image_page_urls.iter().any(|value| value.eq_ignore_ascii_case(&url)) {
-                    image_page_urls.push(url);
-                }
-            }
-            if image_page_urls.len() >= expected_count
-                || image_page_urls.len() == previous_count
-            {
-                break;
-            }
-        }
-
-        if image_page_urls.is_empty() {
-            return Err("E-Hentai gallery contains no accessible image pages.".into());
-        }
-
+        let image_link_re = Regex::new(
+            r#"(?is)href=["'](?<url>(?:(?:https?:)?//[^"']+)?/s/[^"']+)["']"#,
+        ).map_err(|error| error.to_string())?;
+        let next_page_re = Regex::new(
+            r#"(?is)<a\b[^>]*\bid=["']unext["'][^>]*\bhref=["'](?<url>[^"']+)["']"#,
+        ).map_err(|error| error.to_string())?;
+        let mut seen_image_pages = HashSet::new();
+        let mut seen_gallery_pages = HashSet::new();
+        let manifest_path = gallery_directory.join("manifest.txt");
+        let manifest_temp = gallery_directory.join("manifest.txt.tmp");
         let started = std::time::Instant::now();
         let mut total_bytes = 0i64;
-        let mut downloaded = 0usize;
-        for image_page_url in image_page_urls {
-            let uri = self.resolve_image_uri(&image_page_url)?;
-            let extension = normalize_extension(
-                Path::new(uri.path())
-                    .extension()
-                    .map(|value| value.to_string_lossy().into_owned())
-                    .as_deref(),
-                uri.as_str(),
-            );
-            let destination = gallery_directory.join(format!(
-                "{:04}{}",
-                downloaded + 1,
-                extension
-            ));
-            if !destination.exists() {
+        let mut image_index = 0usize;
+
+        loop {
+            if !seen_gallery_pages.insert(gallery_url.to_ascii_lowercase()) {
+                return Err("E-Hentai gallery pagination returned a repeated page URL.".into());
+            }
+
+            for captures in image_link_re.captures_iter(&page_html) {
+                let raw_url = html_decode(captures.name("url").unwrap().as_str());
+                let image_page_url = self.resolve_site_page(&raw_url)?.to_string();
+                if !seen_image_pages.insert(image_page_url.to_ascii_lowercase()) {
+                    continue;
+                }
+
+                image_index += 1;
+                let prefix = format!("{:04}.", image_index);
+                let existing = std::fs::read_dir(&gallery_directory)
+                    .map_err(|error| error.to_string())?
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .find(|path| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().starts_with(&prefix))
+                            .unwrap_or(false)
+                            && path.extension()
+                                .map(|extension| !extension.eq_ignore_ascii_case("part")
+                                    && !extension.eq_ignore_ascii_case("tmp"))
+                                .unwrap_or(false)
+                            && path.metadata().map(|metadata| metadata.len() > 0).unwrap_or(false)
+                    });
+
+                if existing.is_some() {
+                    write_ehentai_checkpoint(
+                        &manifest_temp, &manifest_path, post.id, &gallery_url,
+                        expected_count, image_index, false,
+                    )?;
+                    continue;
+                }
+
+                let image_uri = self.resolve_image_uri(&image_page_url)?;
+                let extension = normalize_extension(
+                    Path::new(image_uri.path())
+                        .extension()
+                        .map(|value| value.to_string_lossy().into_owned())
+                        .as_deref(),
+                    image_uri.as_str(),
+                );
+                let destination = gallery_directory.join(format!("{image_index:04}{extension}"));
                 let temporary = PathBuf::from(format!("{}.part", destination.display()));
                 let result = (|| {
-                    let mut response = self.http.open_media(uri.as_str(), 0, None, None)?;
+                    let mut response = self.http.open_media(image_uri.as_str(), 0, None, None)?;
                     if response.status_code >= 400 {
                         return Err(format!("HTTP {}: image request failed.", response.status_code));
                     }
@@ -339,16 +367,10 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
                         .map_err(|error| error.to_string())?;
                     let mut buffer = vec![0u8; 128 * 1024];
                     loop {
-                        use std::io::{Read, Write};
-                        let read = response
-                            .content
-                            .read(&mut buffer)
+                        let read = response.content.read(&mut buffer)
                             .map_err(|error| error.to_string())?;
-                        if read == 0 {
-                            break;
-                        }
-                        file.write_all(&buffer[..read])
-                            .map_err(|error| error.to_string())?;
+                        if read == 0 { break; }
+                        file.write_all(&buffer[..read]).map_err(|error| error.to_string())?;
                         total_bytes += read as i64;
                         if let Some(callback) = progress.as_deref_mut() {
                             callback(DownloadProgress {
@@ -364,18 +386,54 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
                     }
                     file.flush().map_err(|error| error.to_string())?;
                     drop(file);
-                    std::fs::rename(&temporary, &destination)
-                        .map_err(|error| error.to_string())?;
+                    if std::fs::metadata(&temporary).map_err(|error| error.to_string())?.len() == 0 {
+                        return Err(format!("E-Hentai returned an empty image at page {image_index}."));
+                    }
+                    std::fs::rename(&temporary, &destination).map_err(|error| error.to_string())?;
                     Ok(())
                 })();
                 if result.is_err() {
-                    let _ = std::fs::remove_file(&temporary);
+                    // Keep the .part file as a diagnostic/checkpoint artifact. The next
+                    // attempt truncates it and starts this one image again; completed
+                    // numbered files are never downloaded again.
                 }
                 result?;
+                write_ehentai_checkpoint(
+                    &manifest_temp, &manifest_path, post.id, &gallery_url,
+                    expected_count, image_index, false,
+                )?;
             }
-            downloaded += 1;
+
+            if expected_count.map(|count| image_index >= count).unwrap_or(false) {
+                break;
+            }
+            let Some(next) = next_page_re.captures(&page_html) else {
+                break;
+            };
+            let raw_next = html_decode(next.name("url").unwrap().as_str());
+            let next_url = self.resolve_site_page(&raw_next)?.to_string();
+            if seen_gallery_pages.contains(&next_url.to_ascii_lowercase()) {
+                return Err("E-Hentai gallery pagination loop detected.".into());
+            }
+            page_html = self.http.get_text(&next_url)?;
+            gallery_url = next_url;
         }
 
+        if image_index == 0 {
+            return Err("E-Hentai gallery contains no accessible image pages.".into());
+        }
+        if let Some(expected) = expected_count {
+            if image_index < expected {
+                return Err(format!(
+                    "E-Hentai gallery ended after {image_index} of {expected} image pages."
+                ));
+            }
+        }
+
+        write_ehentai_checkpoint(
+            &manifest_temp, &manifest_path, post.id, &gallery_url,
+            expected_count, image_index, true,
+        )?;
         if let Some(callback) = progress.as_deref_mut() {
             callback(DownloadProgress {
                 bytes_received: total_bytes,
