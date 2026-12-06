@@ -20,6 +20,8 @@ pub struct ViewerState {
     pub open: bool,
     pub items: Vec<ViewerItem>,
     pub index: usize,
+    pub media_index: usize,
+    pub media_count: usize,
     pub loader: ImageLoader,
     pub texture: Option<egui::TextureHandle>,
     pub frames: Vec<(egui::TextureHandle, u32)>,
@@ -37,7 +39,7 @@ pub struct ViewerState {
     pub sequential_paused: bool,
     pub sequential_saved: usize,
     pub sequential_failed: usize,
-    pub sequential_processed_index: Option<usize>,
+    pub sequential_processed_index: Option<(usize, usize)>,
     pub load_pending: bool,
     pub load_request_queued: bool,
     pub sequential_ready_at: Option<Instant>,
@@ -49,6 +51,8 @@ impl ViewerState {
             open: false,
             items: Vec::new(),
             index: 0,
+            media_index: 0,
+            media_count: 1,
             loader: ImageLoader::new(2),
             texture: None,
             frames: Vec::new(),
@@ -106,7 +110,7 @@ impl ViewerState {
                 let provider = gallery.provider_for(&post.source_id)?;
                 Some(ViewerItem {
                     title: post.display_title(),
-                    source: LoadSource::GalleryPost(provider, post.clone()),
+                    source: LoadSource::GalleryPost(provider, post.clone(), 0),
                     key: format!("{}:{}", post.source_id, post.id),
                 })
             })
@@ -116,6 +120,8 @@ impl ViewerState {
         }
         self.items = items;
         self.index = index.min(self.items.len() - 1);
+        self.media_index = 0;
+        self.media_count = 1;
         self.open = true;
         self.load_current(ctx);
     }
@@ -126,6 +132,7 @@ impl ViewerState {
         self.sequential_saved = 0;
         self.sequential_failed = 0;
         self.sequential_processed_index = None;
+        self.media_index = 0;
     }
 
     pub fn stop_sequential(&mut self) {
@@ -138,8 +145,13 @@ impl ViewerState {
         let Some(item) = self.items.get(self.index) else {
             return;
         };
-        self.title = item.title.clone();
-        self.requested_key = Some(item.key.clone());
+        self.title = if self.media_count > 1 {
+            format!("{} · image {}/{}", item.title, self.media_index + 1, self.media_count)
+        } else {
+            item.title.clone()
+        };
+        let request_key = format!("{}:media:{}", item.key, self.media_index);
+        self.requested_key = Some(request_key.clone());
         self.texture = None;
         self.frames.clear();
         self.original_bytes = None;
@@ -150,9 +162,14 @@ impl ViewerState {
         self.zoom = 1.0;
         self.fit_on_load = true;
         self.load_pending = true;
+        let source = match &item.source {
+            LoadSource::GalleryPost(provider, post, _) =>
+                LoadSource::GalleryPost(provider.clone(), post.clone(), self.media_index),
+            other => other.clone(),
+        };
         self.load_request_queued = self.loader.request(LoadRequest::Viewer {
-            key: item.key.clone(),
-            source: item.source.clone(),
+            key: request_key,
+            source,
             max_width: 4096,
             max_height: 4096,
             max_bytes: 512 * 1024 * 1024,
@@ -164,6 +181,10 @@ impl ViewerState {
         while let Some(loaded) = self.loader.try_recv() {
             if self.requested_key.as_deref() != Some(loaded.key.as_str()) {
                 continue;
+            }
+            if let Some(count) = loaded.media_count {
+                self.media_count = count.max(1);
+                self.media_index = self.media_index.min(self.media_count - 1);
             }
             match loaded.kind {
                 LoadedKind::ViewerStatic { preview, original_bytes } => {
@@ -223,7 +244,13 @@ impl ViewerState {
         if self.items.is_empty() {
             return;
         }
-        self.index = (self.index + 1).min(self.items.len() - 1);
+        if self.media_index + 1 < self.media_count {
+            self.media_index += 1;
+        } else {
+            self.index = (self.index + 1).min(self.items.len() - 1);
+            self.media_index = 0;
+            self.media_count = 1;
+        }
         self.load_current(ctx);
     }
 
@@ -231,7 +258,13 @@ impl ViewerState {
         if self.items.is_empty() {
             return;
         }
-        self.index = self.index.saturating_sub(1);
+        if self.media_index > 0 {
+            self.media_index -= 1;
+        } else {
+            self.index = self.index.saturating_sub(1);
+            self.media_index = 0;
+            self.media_count = 1;
+        }
         self.load_current(ctx);
     }
 
@@ -267,14 +300,14 @@ impl PictureMobverApp {
             let index = self.viewer.index;
             if self.viewer.load_pending {
                 ctx.request_repaint_after(Duration::from_millis(50));
-            } else if self.viewer.sequential_processed_index != Some(index) {
+            } else if self.viewer.sequential_processed_index != Some((index, self.viewer.media_index)) {
                 if self.viewer.original_bytes.is_some() {
                     let ready_at = self.viewer.sequential_ready_at.get_or_insert_with(Instant::now);
                     let visible_for = ready_at.elapsed();
                     if visible_for < Duration::from_millis(300) {
                         ctx.request_repaint_after(Duration::from_millis(50));
                     } else {
-                    self.viewer.sequential_processed_index = Some(index);
+                    self.viewer.sequential_processed_index = Some((index, self.viewer.media_index));
                     let result = self.gallery.destination.as_ref()
                         .ok_or_else(|| "Select a destination folder before starting sequential loading".to_string())
                         .and_then(|destination| save_viewer_image_sequential(&self.viewer, destination));
@@ -285,8 +318,13 @@ impl PictureMobverApp {
                             self.viewer.error = Some(format!("Sequential save failed: {error}"));
                         }
                     }
-                    if index + 1 < self.viewer.items.len() {
+                    if self.viewer.media_index + 1 < self.viewer.media_count {
+                        self.viewer.media_index += 1;
+                        self.viewer.load_current(ctx);
+                    } else if index + 1 < self.viewer.items.len() {
                         self.viewer.index += 1;
+                        self.viewer.media_index = 0;
+                        self.viewer.media_count = 1;
                         self.viewer.load_current(ctx);
                     } else {
                         self.viewer.stop_sequential();
@@ -295,10 +333,15 @@ impl PictureMobverApp {
                     }
                     }
                 } else if self.viewer.error.is_some() {
-                    self.viewer.sequential_processed_index = Some(index);
+                    self.viewer.sequential_processed_index = Some((index, self.viewer.media_index));
                     self.viewer.sequential_failed += 1;
-                    if index + 1 < self.viewer.items.len() {
+                    if self.viewer.media_index + 1 < self.viewer.media_count {
+                        self.viewer.media_index += 1;
+                        self.viewer.load_current(ctx);
+                    } else if index + 1 < self.viewer.items.len() {
                         self.viewer.index += 1;
+                        self.viewer.media_index = 0;
+                        self.viewer.media_count = 1;
                         self.viewer.load_current(ctx);
                     } else {
                         self.viewer.stop_sequential();
@@ -321,14 +364,16 @@ impl PictureMobverApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!self.viewer.sequential_active && self.viewer.index > 0, egui::Button::new("◀ Previous"))
+                        .add_enabled(!self.viewer.sequential_active && (self.viewer.media_index > 0 || self.viewer.index > 0), egui::Button::new("◀ Previous"))
                         .clicked()
                     {
                         self.viewer.previous(ctx);
                     }
                     if ui
                         .add_enabled(
-                            !self.viewer.sequential_active && self.viewer.index + 1 < self.viewer.items.len(),
+                            !self.viewer.sequential_active &&
+                                (self.viewer.media_index + 1 < self.viewer.media_count ||
+                                 self.viewer.index + 1 < self.viewer.items.len()),
                             egui::Button::new("Next ▶"),
                         )
                         .clicked()
