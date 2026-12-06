@@ -370,7 +370,8 @@ impl PictureMobverApp {
                         });
                     if ui
                         .add_enabled(
-                            !self.gallery.searching && !self.gallery.posts.is_empty() && self.gallery.selected.is_some(),
+                            !self.gallery.searching && !self.gallery.posts.is_empty()
+                                && self.gallery.selected.is_some() && !self.viewer.sequential_active,
                             egui::Button::new("Sequential loading from gallery"),
                         )
                         .clicked()
@@ -381,6 +382,17 @@ impl PictureMobverApp {
                             self.viewer.open_gallery(&self.gallery, index, ctx);
                             self.viewer.start_sequential();
                         }
+                    }
+                    if ui
+                        .add_enabled(self.viewer.sequential_active, egui::Button::new("Stop sequential"))
+                        .clicked()
+                    {
+                        self.viewer.stop_sequential();
+                        self.status = format!(
+                            "Sequential loading stopped: {} saved · {} failed",
+                            self.viewer.sequential_saved,
+                            self.viewer.sequential_failed
+                        );
                     }
                     if ui
                         .add_enabled(
