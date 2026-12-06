@@ -833,6 +833,16 @@ impl SharedQueue {
                         }));
                     }
                 }
+                Err(error) if cancelled.load(Ordering::SeqCst) || error == "Paused." => {
+                    self.update(
+                        &item,
+                        GalleryDownloadStatus::Pending,
+                        None,
+                        Some("Paused; archive checkpoint saved.".into()),
+                        &events,
+                    );
+                    return;
+                }
                 Err(error) => {
                     if error.starts_with("HTTP 404") {
                         self.update(
@@ -888,19 +898,12 @@ impl SharedQueue {
                     let _ = events.send(QueueEvent::Progress(progress));
                 }
             };
-            let result = if provider.supports_resumable_transfer() {
-                provider.download_resumable(
-                    &item.post,
-                    &item.destination_directory,
-                    Some(&mut progress_callback),
-                )
-            } else {
-                provider.download_with_progress(
-                    &item.post,
-                    &item.destination_directory,
-                    Some(&mut progress_callback),
-                )
-            };
+            let result = provider.download_with_progress_cancellable(
+                &item.post,
+                &item.destination_directory,
+                Some(&mut progress_callback),
+                &|| cancelled.load(Ordering::SeqCst),
+            );
             match result {
                 Ok(path) => return Ok(path),
                 Err(error) => {
