@@ -6,6 +6,8 @@ use picturemobver_core::models::{GalleryPost, GallerySearchPage, GallerySearchRe
 use regex::Regex;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Duration;
 use url::Url;
 
@@ -14,6 +16,15 @@ use url::Url;
 /// subdirectory. Login-only ExHentai galleries are not supported.
 pub struct EHentaiGalleryProvider {
     http: HttpContext,
+    viewer_cache: Mutex<HashMap<String, ViewerGalleryCache>>,
+}
+
+#[derive(Default)]
+struct ViewerGalleryCache {
+    image_page_urls: Vec<String>,
+    next_gallery_page_url: Option<String>,
+    expected_count: Option<usize>,
+    complete: bool,
 }
 
 impl EHentaiGalleryProvider {
@@ -27,7 +38,7 @@ impl EHentaiGalleryProvider {
         )?;
         http.referer = Some("https://e-hentai.org/".into());
         http.min_interval = Duration::from_millis(500);
-        Ok(Self { http })
+        Ok(Self { http, viewer_cache: Mutex::new(HashMap::new()) })
     }
 
     fn resolve_site_page(&self, value: &str) -> Result<Url, String> {
@@ -42,6 +53,75 @@ impl EHentaiGalleryProvider {
             return Err("E-Hentai returned an unexpected gallery page URL.".into());
         }
         Ok(url)
+    }
+
+    fn ensure_viewer_gallery_cache(&self, post: &GalleryPost, target_index: usize) -> Result<(), String> {
+        let key = post.file_url.clone();
+        let mut caches = self.viewer_cache.lock()
+            .map_err(|_| "E-Hentai viewer cache lock is poisoned.".to_string())?;
+        if !caches.contains_key(&key) {
+            let gallery_url = self.resolve_site_page(&post.file_url)?.to_string();
+            let html = self.http.get_text(&gallery_url)?;
+            let count_re = Regex::new(r"(?i)>(?<count>[0-9,]+) pages?<")
+                .map_err(|error| error.to_string())?;
+            let expected_count = count_re.captures(&html)
+                .and_then(|captures| captures.name("count"))
+                .and_then(|value| value.as_str().replace(',', "").parse::<usize>().ok());
+            let mut cache = ViewerGalleryCache {
+                next_gallery_page_url: Some(gallery_url),
+                expected_count,
+                ..ViewerGalleryCache::default()
+            };
+            Self::append_viewer_image_pages(&mut cache, &html)?;
+            cache.next_gallery_page_url = Self::next_gallery_page_url(&html, &self.http.base_url)?;
+            cache.complete = cache.next_gallery_page_url.is_none();
+            caches.insert(key.clone(), cache);
+        }
+
+        let cache = caches.get_mut(&key).expect("cache was inserted");
+        while cache.image_page_urls.len() <= target_index && !cache.complete {
+            let Some(next_url) = cache.next_gallery_page_url.clone() else {
+                cache.complete = true;
+                break;
+            };
+            let html = self.http.get_text(&next_url)?;
+            Self::append_viewer_image_pages(cache, &html)?;
+            cache.next_gallery_page_url = Self::next_gallery_page_url(&html, &self.http.base_url)?;
+            if cache.next_gallery_page_url.is_none() {
+                cache.complete = true;
+            }
+            if cache.expected_count.map(|count| cache.image_page_urls.len() >= count).unwrap_or(false) {
+                cache.complete = true;
+                cache.next_gallery_page_url = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn append_viewer_image_pages(cache: &mut ViewerGalleryCache, html: &str) -> Result<(), String> {
+        let link_re = Regex::new(
+            r#"(?is)href=["'](?<url>(?:(?:https?:)?//[^"']+)?/s/[^"']+)["']"#,
+        ).map_err(|error| error.to_string())?;
+        for captures in link_re.captures_iter(html) {
+            let value = html_decode(captures.name("url").unwrap().as_str());
+            if !cache.image_page_urls.iter().any(|url| url.eq_ignore_ascii_case(&value)) {
+                cache.image_page_urls.push(value);
+            }
+        }
+        Ok(())
+    }
+
+    fn next_gallery_page_url(html: &str, base_url: &Url) -> Result<Option<String>, String> {
+        let next_re = Regex::new(
+            r#"(?is)<a\b[^>]*\bid=["']unext["'][^>]*\bhref=["'](?<url>[^"']+)["']"#,
+        ).map_err(|error| error.to_string())?;
+        let Some(captures) = next_re.captures(html) else { return Ok(None); };
+        let value = html_decode(captures.name("url").unwrap().as_str());
+        let url = base_url.join(&value).map_err(|error| error.to_string())?;
+        if url.scheme() != "https" || url.host_str() != base_url.host_str() {
+            return Err("E-Hentai returned an unexpected gallery page URL.".into());
+        }
+        Ok(Some(url.to_string()))
     }
 
     fn resolve_image_uri(&self, image_page_url: &str) -> Result<Url, String> {
@@ -246,10 +326,31 @@ impl GallerySourceProvider for EHentaiGalleryProvider {
             .read_media(media_url, Some("https://e-hentai.org/"), 512 * 1024 * 1024)
     }
 
+    fn viewer_media_count(&self, post: &GalleryPost) -> Result<Option<usize>, String> {
+        self.ensure_viewer_gallery_cache(post, 0)?;
+        let caches = self.viewer_cache.lock()
+            .map_err(|_| "E-Hentai viewer cache lock is poisoned.".to_string())?;
+        let cache = caches.get(&post.file_url)
+            .ok_or_else(|| "E-Hentai viewer cache was not initialized.".to_string())?;
+        Ok(cache.expected_count.or_else(|| cache.complete.then_some(cache.image_page_urls.len())))
+    }
+
     fn open_viewer_read(&self, post: &GalleryPost, max_bytes: usize) -> Result<Vec<u8>, String> {
-        let gallery_url = self.resolve_site_page(&post.file_url)?.to_string();
-        let gallery_html = self.http.get_text(&gallery_url)?;
-        let image_page = self.first_image_page(&gallery_html)?;
+        self.open_viewer_read_at(post, 0, max_bytes)
+    }
+
+    fn open_viewer_read_at(
+        &self, post: &GalleryPost, media_index: usize, max_bytes: usize,
+    ) -> Result<Vec<u8>, String> {
+        self.ensure_viewer_gallery_cache(post, media_index)?;
+        let image_page = {
+            let caches = self.viewer_cache.lock()
+                .map_err(|_| "E-Hentai viewer cache lock is poisoned.".to_string())?;
+            caches.get(&post.file_url)
+                .and_then(|cache| cache.image_page_urls.get(media_index))
+                .cloned()
+                .ok_or_else(|| format!("E-Hentai gallery has no image at index {}.", media_index + 1))?
+        };
         let image_uri = self.resolve_image_uri(&image_page)?;
         self.http.read_media(image_uri.as_str(), Some(&image_page), max_bytes)
     }
