@@ -93,6 +93,8 @@ impl ViewerState {
         }
         self.items = items;
         self.index = local.selected.unwrap_or(0).min(self.items.len() - 1);
+        self.media_index = 0;
+        self.media_count = 1;
         self.open = true;
         self.load_current(ctx);
     }
@@ -185,6 +187,13 @@ impl ViewerState {
             if let Some(count) = loaded.media_count {
                 self.media_count = count.max(1);
                 self.media_index = self.media_index.min(self.media_count - 1);
+                if let Some(item) = self.items.get(self.index) {
+                    self.title = if self.media_count > 1 {
+                        format!("{} · image {}/{}", item.title, self.media_index + 1, self.media_count)
+                    } else {
+                        item.title.clone()
+                    };
+                }
             }
             match loaded.kind {
                 LoadedKind::ViewerStatic { preview, original_bytes } => {
@@ -286,9 +295,15 @@ impl PictureMobverApp {
         if self.viewer.load_pending {
             if !self.viewer.load_request_queued {
                 if let Some(item) = self.viewer.items.get(self.viewer.index) {
-                    if self.viewer.requested_key.as_deref() == Some(item.key.as_str()) {
+                    let request_key = format!("{}:media:{}", item.key, self.viewer.media_index);
+                    if self.viewer.requested_key.as_deref() == Some(request_key.as_str()) {
+                        let source = match &item.source {
+                            LoadSource::GalleryPost(provider, post, _) =>
+                                LoadSource::GalleryPost(provider.clone(), post.clone(), self.viewer.media_index),
+                            other => other.clone(),
+                        };
                         self.viewer.load_request_queued = self.viewer.loader.request(LoadRequest::Viewer {
-                            key: item.key.clone(), source: item.source.clone(),
+                            key: request_key, source,
                             max_width: 4096, max_height: 4096, max_bytes: 512 * 1024 * 1024,
                         });
                     }
@@ -397,11 +412,13 @@ impl PictureMobverApp {
                     ui.separator();
                     if self.viewer.sequential_active {
                         ui.label(format!(
-                            "Sequential: {} saved · {} failed · {}/{}",
+                            "Sequential: {} saved · {} failed · gallery {}/{} · image {}/{}",
                             self.viewer.sequential_saved,
                             self.viewer.sequential_failed,
                             self.viewer.index + 1,
-                            self.viewer.items.len()
+                            self.viewer.items.len(),
+                            self.viewer.media_index + 1,
+                            self.viewer.media_count
                         ));
                         if ui.button(if self.viewer.sequential_paused { "Resume" } else { "Pause" }).clicked() {
                             self.viewer.sequential_paused = !self.viewer.sequential_paused;
@@ -582,7 +599,12 @@ fn save_viewer_image_sequential(viewer: &ViewerState, destination: &std::path::P
     let safe_name: String = key.chars().map(|ch| {
         if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' }
     }).collect();
-    let path = destination.join(format!("{safe_name}.{extension}"));
+    let media_suffix = if viewer.media_count > 1 {
+        format!("_{:04}", viewer.media_index + 1)
+    } else {
+        String::new()
+    };
+    let path = destination.join(format!("{safe_name}{media_suffix}.{extension}"));
     std::fs::write(path, output).map_err(|error| error.to_string())
 }
 
