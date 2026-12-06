@@ -10,6 +10,7 @@ use std::sync::Arc;
 pub enum LoadSource {
     File(PathBuf),
     Remote(Arc<dyn GallerySourceProvider>, String),
+    GalleryPost(Arc<dyn GallerySourceProvider>, picturemobver_core::models::GalleryPost),
 }
 
 #[derive(Clone)]
@@ -175,6 +176,7 @@ fn read_source(source: &LoadSource, max_bytes: usize) -> Result<Vec<u8>, String>
     let bytes = match source {
         LoadSource::File(path) => fs::read(path).map_err(|error| error.to_string())?,
         LoadSource::Remote(provider, url) => provider.open_read_limited(url, max_bytes)?,
+        LoadSource::GalleryPost(provider, post) => provider.open_viewer_read(post, max_bytes)?,
     };
     if bytes.len() > max_bytes {
         return Err(format!(
