@@ -160,6 +160,7 @@ fn process(request: LoadRequest) -> LoadedImage {
             Err(error) => LoadedImage {
                 key,
                 kind: LoadedKind::Error(error),
+                media_count: None,
             },
         },
         LoadRequest::Raw { key, source } => match read_source(&source, 512 * 1024 * 1024) {
