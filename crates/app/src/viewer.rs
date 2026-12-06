@@ -329,9 +329,6 @@ impl PictureMobverApp {
                         ));
                         if ui.button(if self.viewer.sequential_paused { "Resume" } else { "Pause" }).clicked() {
                             self.viewer.sequential_paused = !self.viewer.sequential_paused;
-                            if !self.viewer.sequential_paused {
-                                self.viewer.sequential_processed_index = None;
-                            }
                         }
                         if ui.button("Stop sequential").clicked() {
                             self.viewer.stop_sequential();
