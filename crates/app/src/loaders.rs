@@ -148,20 +148,32 @@ fn process(request: LoadRequest) -> LoadedImage {
                     provider.viewer_media_count(post).ok().flatten(),
                 _ => None,
             };
-            match read_source(&source, max_bytes) {
-                Ok(bytes) => match crate::loaders::decode_viewer(&bytes, max_width, max_height) {
-                    Ok(kind) => LoadedImage { key, kind, media_count },
-                    Err(error) => LoadedImage {
-                        key,
-                        kind: LoadedKind::Error(error),
-                        media_count,
+            let mut last_error = String::new();
+            let mut loaded_kind = None;
+            for attempt in 1..=3 {
+                match read_source(&source, max_bytes) {
+                    Ok(bytes) => match crate::loaders::decode_viewer(&bytes, max_width, max_height) {
+                        Ok(kind) => {
+                            loaded_kind = Some(kind);
+                            break;
+                        }
+                        Err(error) => last_error = error,
                     },
-                },
-                Err(error) => LoadedImage {
-                    key,
-                    kind: LoadedKind::Error(error),
-                    media_count,
-                },
+                    Err(error) => {
+                        last_error = error;
+                        if is_permanent_viewer_error(&last_error) {
+                            break;
+                        }
+                    }
+                }
+                if attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_millis(400 * attempt as u64));
+                }
+            }
+            LoadedImage {
+                key,
+                kind: loaded_kind.unwrap_or(LoadedKind::Error(last_error)),
+                media_count,
             }
         },
         LoadRequest::Raw { key, source } => match read_source(&source, 512 * 1024 * 1024) {
@@ -184,6 +196,15 @@ fn process(request: LoadRequest) -> LoadedImage {
             },
         },
     }
+}
+
+fn is_permanent_viewer_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("404")
+        || lower.contains("401")
+        || lower.contains("403")
+        || lower.contains("exceeds")
+        || lower.contains("512 mb")
 }
 
 fn read_source(source: &LoadSource, max_bytes: usize) -> Result<Vec<u8>, String> {
