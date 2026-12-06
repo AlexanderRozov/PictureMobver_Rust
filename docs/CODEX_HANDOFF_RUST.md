@@ -102,6 +102,26 @@ When extending the viewer:
 - Format conversion must be explicit and tested (PNG/JPEG/WebP are available through the workspace `image` crate).
 - Preserve animated originals when saving unchanged. If crop or conversion cannot preserve animation, clearly apply the operation to the current frame and make that behavior explicit in UI.
 
+## 7A. Page-backed gallery providers and sequential viewer loading
+
+A gallery item is not necessarily a direct media URL. The provider contract distinguishes:
+- gallery/container page URL (GalleryPost.file_url);
+- preview URL (preview_url);
+- the actual image bytes used by the full-size viewer.
+
+GallerySourceProvider::open_viewer_read(post, max_bytes) is the provider-owned resolution entry point. Its default implementation reads the direct media URL. Page-backed sources override it and resolve the page to the actual displayed image. E-Hentai does this as gallery page -> first /s/... image page -> image URL -> bounded image bytes. Do not pass E-Hentai gallery HTML to the image decoder. Keep the full-gallery archive/download workflow separate from opening or saving one image.
+
+Sequential loading is a strict state machine:
+1. request current gallery item;
+2. wait for a matching completed viewer result (not a thumbnail/preview);
+3. keep the decoded image visible briefly;
+4. save the exact original encoded bytes, or convert those bytes to the selected format;
+5. only then advance.
+A rejected bounded-queue request is backpressure, not a load failure: retry it. Polling must request repaint while waiting. Stale results must never complete the current item. Pause preserves the current item; Stop prevents further advances. Never run this workflow through the download slots.
+
+Future page-backed sources (ArtStation and other portfolio/gallery sites) must implement the same provider contract rather than adding website-specific logic to the viewer. Use documented/authorized APIs or explicit user-provided exports. ArtStation's current Terms restrict scraping/automated collection except where expressly permitted; do not bypass access controls, login gates, or rate limits. Keep authentication/session support separate from media resolution and only add it when a supported, user-authorized mechanism exists.
+
+Keep source files below 1,000 lines where practical. Split by responsibility (provider, page parser, viewer resolver, UI, queue/search worker, tests); do not create giant catch-all files. The C# window is a partial class split by feature; Rust gallery UI/search modules are split under crates/app/src/gallery/.
 ## 8. X WebView2 collector
 
 The X collector is a separate workflow from the ordinary gallery providers. It uses WebView2/Wry on Windows and sends captured post batches to the Rust app through IPC.
@@ -145,7 +165,8 @@ Diagnostic log:
 ## 11. Current known work / open issues
 
 - X WebView2 collector and batch downloader are under active development; verify actual end-to-end download behavior rather than treating successful scrolling as success.
-- Viewer Save is implemented in the viewer: it retains original encoded bytes, supports configured destination and Save As, and offers Original/PNG/JPEG/WebP for static images. Animated GIF/WebP are saved from original bytes without re-encoding. Crop is intentionally deferred.
+- Viewer Save retains original encoded bytes, supports configured destination and Save As, and offers Original/PNG/JPEG/WebP for static images. Animated GIF/WebP are saved from original bytes without re-encoding. Crop is intentionally deferred.
+- Sequential gallery loading uses the full-size viewer bytes and a provider-level resolver; E-Hentai gallery pages resolve to the first individual image page for viewer display. Verify the full wait/save/advance state machine in CI and with real providers.
 - Rust regex panic fixes are being applied to E-Hentai and Gelbooru patterns that used unsupported look-around.
 - Keep this list current as work is completed. Do not state that a feature is complete based only on UI controls being present.
 
