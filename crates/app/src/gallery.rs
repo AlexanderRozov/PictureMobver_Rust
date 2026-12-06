@@ -1570,6 +1570,13 @@ impl PictureMobverApp {
                     {
                         self.gallery.enqueue_selected();
                     }
+                    egui::ComboBox::from_id_salt("gallery-sequential-format")
+                        .selected_text(format!("Sequential format: {}", self.viewer.output_format))
+                        .show_ui(ui, |ui| {
+                            for format in ["Original", "PNG", "JPEG", "WebP"] {
+                                ui.selectable_value(&mut self.viewer.output_format, format.to_string(), format);
+                            }
+                        });
                     if ui
                         .add_enabled(
                             !self.gallery.searching && !self.gallery.posts.is_empty() && self.gallery.selected.is_some(),
