@@ -38,6 +38,8 @@ pub struct ViewerState {
     pub sequential_saved: usize,
     pub sequential_failed: usize,
     pub sequential_processed_index: Option<usize>,
+    pub load_pending: bool,
+    pub load_request_queued: bool,
 }
 
 impl ViewerState {
@@ -64,6 +66,8 @@ impl ViewerState {
             sequential_saved: 0,
             sequential_failed: 0,
             sequential_processed_index: None,
+            load_pending: false,
+            load_request_queued: false,
         }
     }
 
@@ -100,7 +104,7 @@ impl ViewerState {
                 let provider = gallery.provider_for(&post.source_id)?;
                 Some(ViewerItem {
                     title: post.display_title(),
-                    source: LoadSource::Remote(provider, post.file_url.clone()),
+                    source: LoadSource::GalleryPost(provider, post.clone()),
                     key: format!("{}:{}", post.source_id, post.id),
                 })
             })
@@ -137,21 +141,20 @@ impl ViewerState {
         self.texture = None;
         self.frames.clear();
         self.original_bytes = None;
-        self.output_format = "Original".into();
         self.sequential_processed_index = None;
         self.frame_index = 0;
         self.error = None;
         self.zoom = 1.0;
         self.fit_on_load = true;
-        if !self.loader.request(LoadRequest::Viewer {
+        self.load_pending = true;
+        self.load_request_queued = self.loader.request(LoadRequest::Viewer {
             key: item.key.clone(),
             source: item.source.clone(),
             max_width: 4096,
             max_height: 4096,
             max_bytes: 512 * 1024 * 1024,
-        }) {
-            self.error = Some("Image loader is busy. Try opening the image again.".into());
-        }
+        });
+        self.error = None;
     }
 
     pub fn drain(&mut self, ctx: &egui::Context) {
@@ -161,6 +164,8 @@ impl ViewerState {
             }
             match loaded.kind {
                 LoadedKind::ViewerStatic { preview, original_bytes } => {
+                    self.load_pending = false;
+                    self.load_request_queued = false;
                     self.original_bytes = Some(original_bytes);
                     self.animated = false;
                     self.texture = Some(util::texture_from_preview(ctx, format!("viewer-{}", loaded.key), &preview));
@@ -197,6 +202,8 @@ impl ViewerState {
                 }
                 LoadedKind::Raw(_) => {}
                 LoadedKind::Error(error) => {
+                    self.load_pending = false;
+                    self.load_request_queued = false;
                     self.error = Some(error);
                     self.texture = None;
                     self.frames.clear();
@@ -236,9 +243,24 @@ impl ViewerState {
 impl PictureMobverApp {
     pub fn viewer_ui(&mut self, ctx: &egui::Context) {
         self.viewer.drain(ctx);
+        if self.viewer.load_pending {
+            if !self.viewer.load_request_queued {
+                if let Some(item) = self.viewer.items.get(self.viewer.index) {
+                    if self.viewer.requested_key.as_deref() == Some(item.key.as_str()) {
+                        self.viewer.load_request_queued = self.viewer.loader.request(LoadRequest::Viewer {
+                            key: item.key.clone(), source: item.source.clone(),
+                            max_width: 4096, max_height: 4096, max_bytes: 512 * 1024 * 1024,
+                        });
+                    }
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
         if self.viewer.sequential_active && !self.viewer.sequential_paused {
             let index = self.viewer.index;
-            if self.viewer.sequential_processed_index != Some(index) {
+            if self.viewer.load_pending {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            } else if self.viewer.sequential_processed_index != Some(index) {
                 if self.viewer.original_bytes.is_some() {
                     self.viewer.sequential_processed_index = Some(index);
                     let result = self.gallery.destination.as_ref()
@@ -256,10 +278,8 @@ impl PictureMobverApp {
                         self.viewer.load_current(ctx);
                     } else {
                         self.viewer.stop_sequential();
-                        self.status = format!(
-                            "Sequential gallery loading finished: {} saved, {} failed",
-                            self.viewer.sequential_saved, self.viewer.sequential_failed
-                        );
+                        self.status = format!("Sequential gallery loading finished: {} saved, {} failed",
+                            self.viewer.sequential_saved, self.viewer.sequential_failed);
                     }
                 } else if self.viewer.error.is_some() {
                     self.viewer.sequential_processed_index = Some(index);
@@ -269,10 +289,8 @@ impl PictureMobverApp {
                         self.viewer.load_current(ctx);
                     } else {
                         self.viewer.stop_sequential();
-                        self.status = format!(
-                            "Sequential gallery loading finished: {} saved, {} failed",
-                            self.viewer.sequential_saved, self.viewer.sequential_failed
-                        );
+                        self.status = format!("Sequential gallery loading finished: {} saved, {} failed",
+                            self.viewer.sequential_saved, self.viewer.sequential_failed);
                     }
                 }
             }
