@@ -365,6 +365,7 @@ impl PictureMobverApp {
                             self.viewer.stop_sequential();
                         }
                     }
+                    ui.add_enabled_ui(!self.viewer.sequential_active, |ui| {
                     egui::ComboBox::from_id_salt("viewer-save-format")
                         .selected_text(if self.viewer.animated { "Original (animated)" } else { &self.viewer.output_format })
                         .show_ui(ui, |ui| {
@@ -376,7 +377,8 @@ impl PictureMobverApp {
                                 });
                             }
                         });
-                    if ui.add_enabled(self.viewer.original_bytes.is_some(), egui::Button::new("Save to folder")).clicked() {
+                    });
+                    if ui.add_enabled(self.viewer.original_bytes.is_some() && !self.viewer.sequential_active, egui::Button::new("Save to folder")).clicked() {
                         if let Some(destination) = self.gallery.destination.clone() {
                             if let Err(error) = save_viewer_image(&self.viewer, &destination, false) {
                                 self.viewer.error = Some(format!("Save failed: {error}"));
@@ -385,7 +387,7 @@ impl PictureMobverApp {
                             self.viewer.error = Some("No destination folder configured. Use Save as…".into());
                         }
                     }
-                    if ui.add_enabled(self.viewer.original_bytes.is_some(), egui::Button::new("Save as…")).clicked() {
+                    if ui.add_enabled(self.viewer.original_bytes.is_some() && !self.viewer.sequential_active, egui::Button::new("Save as…")).clicked() {
                         if let Err(error) = save_viewer_image(&self.viewer, &PathBuf::new(), true) {
                             self.viewer.error = Some(format!("Save failed: {error}"));
                         }
