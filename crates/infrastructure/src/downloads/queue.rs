@@ -908,6 +908,9 @@ impl SharedQueue {
                 Ok(path) => return Ok(path),
                 Err(error) => {
                     last_error = error;
+                    if cancelled.load(Ordering::SeqCst) || last_error == "Paused." {
+                        return Err("Paused.".into());
+                    }
                     if last_error.starts_with("HTTP 404") || attempt == 3 {
                         return Err(last_error);
                     }
