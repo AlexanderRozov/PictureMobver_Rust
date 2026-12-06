@@ -31,6 +31,8 @@ pub struct ViewerState {
     pub requested_key: Option<String>,
     pub title: String,
     pub animated: bool,
+    pub original_bytes: Option<Vec<u8>>,
+    pub output_format: String,
 }
 
 impl ViewerState {
@@ -50,6 +52,8 @@ impl ViewerState {
             requested_key: None,
             title: String::new(),
             animated: false,
+            original_bytes: None,
+            output_format: "Original".into(),
         }
     }
 
@@ -108,6 +112,8 @@ impl ViewerState {
         self.requested_key = Some(item.key.clone());
         self.texture = None;
         self.frames.clear();
+        self.original_bytes = None;
+        self.output_format = "Original".into();
         self.frame_index = 0;
         self.error = None;
         self.zoom = 1.0;
@@ -129,6 +135,12 @@ impl ViewerState {
                 continue;
             }
             match loaded.kind {
+                LoadedKind::ViewerStatic { preview, original_bytes } => {
+                    self.original_bytes = Some(original_bytes);
+                    self.animated = false;
+                    self.texture = Some(util::texture_from_preview(ctx, format!("viewer-{}", loaded.key), &preview));
+                    self.error = None;
+                }
                 LoadedKind::Preview(preview) => {
                     self.texture = Some(util::texture_from_preview(
                         ctx,
@@ -137,7 +149,8 @@ impl ViewerState {
                     ));
                     self.error = None;
                 }
-                LoadedKind::Animated { frames, .. } => {
+                LoadedKind::Animated { frames, original_bytes, .. } => {
+                    self.original_bytes = Some(original_bytes);
                     self.frames = frames
                         .into_iter()
                         .enumerate()
@@ -239,6 +252,32 @@ impl PictureMobverApp {
                     if ui.button("Fit").clicked() {
                         self.viewer.fit_on_load = true;
                     }
+                    ui.separator();
+                    egui::ComboBox::from_id_salt("viewer-save-format")
+                        .selected_text(if self.viewer.animated { "Original (animated)" } else { &self.viewer.output_format })
+                        .show_ui(ui, |ui| {
+                            for format in ["Original", "PNG", "JPEG", "WebP"] {
+                                ui.add_enabled_ui(!self.viewer.animated, |ui| {
+                                    if ui.selectable_label(self.viewer.output_format == format, format).clicked() {
+                                        self.viewer.output_format = format.to_string();
+                                    }
+                                });
+                            }
+                        });
+                    if ui.add_enabled(self.viewer.original_bytes.is_some(), egui::Button::new("Save to folder")).clicked() {
+                        if let Some(destination) = self.gallery.destination.clone() {
+                            if let Err(error) = save_viewer_image(&self.viewer, &destination, false) {
+                                self.viewer.error = Some(format!("Save failed: {error}"));
+                            }
+                        } else {
+                            self.viewer.error = Some("No destination folder configured. Use Save as…".into());
+                        }
+                    }
+                    if ui.add_enabled(self.viewer.original_bytes.is_some(), egui::Button::new("Save as…")).clicked() {
+                        if let Err(error) = save_viewer_image(&self.viewer, &PathBuf::new(), true) {
+                            self.viewer.error = Some(format!("Save failed: {error}"));
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!(
@@ -338,4 +377,70 @@ fn file_item(path: PathBuf) -> ViewerItem {
         source: LoadSource::File(path.clone()),
         key: path.to_string_lossy().into_owned(),
     }
+}
+
+fn save_viewer_image(viewer: &ViewerState, destination: &std::path::Path, save_as: bool) -> Result<(), String> {
+    use image::{DynamicImage, ImageFormat};
+    use std::io::Cursor;
+
+    let bytes = viewer.original_bytes.as_ref().ok_or("Image data is not loaded")?;
+    let extension = if viewer.animated {
+        match image::guess_format(bytes).map_err(|error| error.to_string())? {
+            ImageFormat::Gif => "gif",
+            _ => "webp",
+        }
+    } else {
+        match viewer.output_format.as_str() {
+            "PNG" => "png",
+            "JPEG" => "jpg",
+            "WebP" => "webp",
+            _ => match image::guess_format(bytes).map_err(|error| error.to_string())? {
+                ImageFormat::Png => "png",
+                ImageFormat::Jpeg => "jpg",
+                ImageFormat::Gif => "gif",
+                ImageFormat::WebP => "webp",
+                ImageFormat::Bmp => "bmp",
+                ImageFormat::Tiff => "tiff",
+                _ => "img",
+            },
+        }
+    };
+    let base_name = format!("image_{}", viewer.index + 1);
+    let file_name = format!("{base_name}.{extension}");
+    let path = if save_as {
+        let mut dialog = rfd::FileDialog::new().set_file_name(&file_name);
+        if !viewer.animated {
+            dialog = dialog.add_filter("Image", &[extension]);
+        }
+        match dialog.save_file() {
+            Some(path) => path,
+            None => return Ok(()),
+        }
+    } else {
+        if !destination.is_dir() {
+            return Err("Configured destination folder does not exist".into());
+        }
+        destination.join(&file_name)
+    };
+
+    let output = if viewer.animated || viewer.output_format == "Original" {
+        bytes.clone()
+    } else {
+        let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+        let format = match viewer.output_format.as_str() {
+            "PNG" => ImageFormat::Png,
+            "JPEG" => ImageFormat::Jpeg,
+            "WebP" => ImageFormat::WebP,
+            _ => return Err("Unsupported output format".into()),
+        };
+        let mut cursor = Cursor::new(Vec::new());
+        match format {
+            ImageFormat::Jpeg => DynamicImage::ImageRgba8(image.to_rgba8())
+                .write_to(&mut cursor, format)
+                .map_err(|error| error.to_string())?,
+            _ => image.write_to(&mut cursor, format).map_err(|error| error.to_string())?,
+        }
+        cursor.into_inner()
+    };
+    std::fs::write(&path, output).map_err(|error| error.to_string())
 }
