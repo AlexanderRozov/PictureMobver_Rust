@@ -62,11 +62,7 @@ impl EHentaiGalleryProvider {
         if !caches.contains_key(&key) {
             let gallery_url = self.resolve_site_page(&post.file_url)?.to_string();
             let html = self.http.get_text(&gallery_url)?;
-            let count_re = Regex::new(r"(?i)>(?<count>[0-9,]+) pages?<")
-                .map_err(|error| error.to_string())?;
-            let expected_count = count_re.captures(&html)
-                .and_then(|captures| captures.name("count"))
-                .and_then(|value| value.as_str().replace(',', "").parse::<usize>().ok());
+            let expected_count = Self::parse_expected_count(&html);
             let mut cache = ViewerGalleryCache {
                 next_gallery_page_url: Some(gallery_url),
                 expected_count,
@@ -112,11 +108,36 @@ impl EHentaiGalleryProvider {
         Ok(())
     }
 
+    /// "N pages" metadata cell first, then the "Showing a - b of N images" summary.
+    fn parse_expected_count(html: &str) -> Option<usize> {
+        let patterns = [
+            r"(?i)>\s*(?<count>[0-9][0-9,]*)\s+pages?\s*<",
+            r"(?i)\bof\s+(?<count>[0-9][0-9,]*)\s+(?:images?|pages?)\b",
+        ];
+        for pattern in patterns {
+            let Ok(re) = Regex::new(pattern) else { continue };
+            if let Some(count) = re.captures(html)
+                .and_then(|captures| captures.name("count"))
+                .and_then(|value| value.as_str().replace(',', "").parse::<usize>().ok())
+                .filter(|count| *count > 0)
+            {
+                return Some(count);
+            }
+        }
+        None
+    }
+
     fn next_gallery_page_url(html: &str, base_url: &Url) -> Result<Option<String>, String> {
         let next_re = Regex::new(
             r#"(?is)<a\b[^>]*\bid=["']unext["'][^>]*\bhref=["'](?<url>[^"']+)["']"#,
         ).map_err(|error| error.to_string())?;
-        let Some(captures) = next_re.captures(html) else { return Ok(None); };
+        // Real gallery listings use the numeric pager (table.ptt) whose ">" anchor has no id.
+        let pager_re = Regex::new(
+            r#"(?is)<a\b[^>]*\bhref=["'](?<url>[^"']+[?&]p=[0-9]+[^"']*)["'][^>]*>\s*(?:&gt;|>)\s*</a>"#,
+        ).map_err(|error| error.to_string())?;
+        let Some(captures) = next_re.captures(html).or_else(|| pager_re.captures(html)) else {
+            return Ok(None);
+        };
         let value = html_decode(captures.name("url").unwrap().as_str());
         let url = base_url.join(&value).map_err(|error| error.to_string())?;
         if url.scheme() != "https" || url.host_str() != base_url.host_str() {
@@ -188,12 +209,7 @@ impl EHentaiGalleryProvider {
         std::fs::create_dir_all(&gallery_directory).map_err(|error| error.to_string())?;
         let mut gallery_url = self.resolve_site_page(&post.file_url)?.to_string();
         let mut page_html = self.http.get_text(&gallery_url)?;
-        let count_re = Regex::new(r"(?i)>(?<count>[0-9,]+) pages?<")
-            .map_err(|error| error.to_string())?;
-        let expected_count = count_re
-            .captures(&page_html)
-            .and_then(|captures| captures.name("count"))
-            .and_then(|value| value.as_str().replace(',', "").parse::<usize>().ok());
+        let expected_count = Self::parse_expected_count(&page_html);
 
         let image_link_re = Regex::new(
             r#"(?is)href=["'](?<url>(?:(?:https?:)?//[^"']+)?/s/[^"']+)["']"#,
